@@ -1,0 +1,24 @@
+[package]
+name = "blindvpn"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Zero-dependency cross-platform post-quantum L3 VPN client (Linux, Windows, macOS)"
+repository = "https://github.com/blindlabs-ai/blindvpn-client"
+homepage = "https://blindlabs.ai/vpn/"
+
+[lib]
+name = "blindvpn"
+path = "src/lib.rs"
+
+[[bin]]
+name = "blindvpn"
+path = "src/bin/blindvpn.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
