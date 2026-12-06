@@ -7,6 +7,7 @@
 <p align="center">
   <strong>Standalone, zero-dependency, post-quantum Layer-3 VPN client in Rust.</strong><br>
   <a href="https://blindlabs.ai/vpn/">Website &amp; Downloads</a> &middot;
+  <a href="https://github.com/blindlabs-ai/blindvpn-client/releases/latest">Android APK (Direct Install)</a> &middot;
   <a href="https://blindlabs.ai/vpn/downloads/SHA256SUMS">Verified SHA256SUMS</a> &middot;
   <a href="#build-from-source">Build From Source</a> &middot;
   <a href="#security-architecture">Security</a>
