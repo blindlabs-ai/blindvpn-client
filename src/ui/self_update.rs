@@ -35,10 +35,16 @@ pub struct UpdateApplyResult {
 }
 
 pub fn platform_artifact_name() -> Option<&'static str> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
+    platform_artifact_name_for(std::env::consts::OS, std::env::consts::ARCH)
+}
+
+pub fn platform_artifact_name_for(os: &str, arch: &str) -> Option<&'static str> {
+    match (os, arch) {
         ("linux", "x86_64") => Some("blindvpn-linux-x86_64"),
         ("linux", "aarch64") => Some("blindvpn-linux-aarch64"),
         ("windows", "x86_64") => Some("blindvpn-windows-x86_64.exe"),
+        ("macos", "aarch64") => Some("blindvpn-macos-arm64"),
+        ("macos", "x86_64") => Some("blindvpn-macos-x86_64"),
         _ => None,
     }
 }
@@ -430,5 +436,39 @@ pub fn cleanup_stale_old_binary() {
         if old_path.exists() {
             let _ = fs::remove_file(&old_path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn platform_artifact_maps_all_five_desktop_targets_and_rejects_unknown() {
+        assert_eq!(
+            platform_artifact_name_for("linux", "x86_64"),
+            Some("blindvpn-linux-x86_64")
+        );
+        assert_eq!(
+            platform_artifact_name_for("linux", "aarch64"),
+            Some("blindvpn-linux-aarch64")
+        );
+        assert_eq!(
+            platform_artifact_name_for("windows", "x86_64"),
+            Some("blindvpn-windows-x86_64.exe")
+        );
+        assert_eq!(
+            platform_artifact_name_for("macos", "aarch64"),
+            Some("blindvpn-macos-arm64")
+        );
+        assert_eq!(
+            platform_artifact_name_for("macos", "x86_64"),
+            Some("blindvpn-macos-x86_64")
+        );
+        assert_eq!(platform_artifact_name_for("freebsd", "x86_64"), None);
+        assert_ne!(
+            platform_artifact_name_for("macos", "aarch64"),
+            platform_artifact_name_for("macos", "x86_64")
+        );
     }
 }
