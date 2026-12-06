@@ -29,20 +29,27 @@ pub fn l3_fault_banner_for_mode(mode: KillSwitchMode) -> &'static str {
     }
 }
 
-pub(crate) fn resolve_api_base() -> String {
-    std::env::var("BLINDVPN_API_BASE")
+fn resolve_env_url(env_var: &str, default_val: &str, trim_slash: bool) -> String {
+    std::env::var(env_var)
         .ok()
-        .map(|s| s.trim().trim_end_matches('/').to_owned())
+        .map(|s| {
+            let t = s.trim();
+            if trim_slash {
+                t.trim_end_matches('/').to_owned()
+            } else {
+                t.to_owned()
+            }
+        })
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| DEFAULT_DESKTOP_API_BASE.to_owned())
+        .unwrap_or_else(|| default_val.to_owned())
+}
+
+pub(crate) fn resolve_api_base() -> String {
+    resolve_env_url("BLINDVPN_API_BASE", DEFAULT_DESKTOP_API_BASE, true)
 }
 
 pub(crate) fn resolve_relay_wss_url() -> String {
-    std::env::var("BLINDVPN_RELAY_WSS")
-        .ok()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| DEFAULT_LIVE_RELAY_WSS_URL.to_owned())
+    resolve_env_url("BLINDVPN_RELAY_WSS", DEFAULT_LIVE_RELAY_WSS_URL, false)
 }
 
 fn resolve_curl_proto(url: &str) -> Result<&'static str, &'static str> {
@@ -88,95 +95,69 @@ fn http_status_line(code: u16) -> &'static str {
     }
 }
 
-pub fn proxy_gateway_post(api_base: &str, api_path: &str, payload: &str) -> (&'static str, String) {
+fn proxy_gateway_request(
+    api_base: &str,
+    api_path: &str,
+    post_payload: Option<&str>,
+    timeout_s: &str,
+) -> Result<(u16, String), &'static str> {
     let base = api_base.trim().trim_end_matches('/');
     let full_url = format!("{base}{api_path}");
-    let Ok(proto) = resolve_curl_proto(&full_url) else {
-        return (
-            "500 Internal Server Error",
-            "{\"ok\":false,\"error\":\"invalid_api_base\",\"message\":\"BLINDVPN_API_BASE must use https:// (or http://127.0.0.1: for local tests).\"}".to_owned(),
-        );
-    };
-    let out = match Command::new(curl_binary())
-        .args([
-            "-sS",
-            "--max-time",
-            "10",
-            "--proto",
-            proto,
+    let proto = resolve_curl_proto(&full_url).map_err(|_| "invalid_api_base")?;
+    let mut cmd = Command::new(curl_binary());
+    cmd.args(["-sS", "--max-time", timeout_s, "--proto", proto]);
+    if let Some(payload) = post_payload {
+        cmd.args([
             "-H",
             "Content-Type: application/json",
             "-X",
             "POST",
             "--data-raw",
             payload,
-            "-w",
-            "\n%{http_code}",
-            "--",
-            &full_url,
-        ])
-        .stdin(Stdio::null())
-        .output()
-    {
-        Ok(o) => o,
-        Err(_) => {
-            return (
-                "502 Bad Gateway",
-                "{\"ok\":false,\"error\":\"gateway_unreachable\",\"message\":\"Unable to launch curl to reach BlindVPN gateway.\"}".to_owned(),
-            );
-        }
-    };
+        ]);
+    }
+    cmd.args(["-w", "\n%{http_code}", "--", &full_url])
+        .stdin(Stdio::null());
+    let out = cmd.output().map_err(|_| "launch_failed")?;
     if !out.status.success() {
-        return (
-            "502 Bad Gateway",
-            "{\"ok\":false,\"error\":\"gateway_unreachable\",\"message\":\"BlindVPN gateway request failed or timed out.\"}".to_owned(),
-        );
+        return Err("request_failed");
     }
     let text = String::from_utf8_lossy(&out.stdout);
     let (body, code) = match text.rsplit_once('\n') {
         Some((b, c)) => (b.trim(), c.trim().parse::<u16>().unwrap_or(502)),
         None => ("", text.trim().parse::<u16>().unwrap_or(502)),
     };
-    if body.is_empty() {
-        return (
+    Ok((code, body.to_owned()))
+}
+
+pub fn proxy_gateway_post(api_base: &str, api_path: &str, payload: &str) -> (&'static str, String) {
+    match proxy_gateway_request(api_base, api_path, Some(payload), "10") {
+        Err("invalid_api_base") => (
+            "500 Internal Server Error",
+            "{\"ok\":false,\"error\":\"invalid_api_base\",\"message\":\"BLINDVPN_API_BASE must use https:// (or http://127.0.0.1: for local tests).\"}".to_owned(),
+        ),
+        Err("launch_failed") => (
+            "502 Bad Gateway",
+            "{\"ok\":false,\"error\":\"gateway_unreachable\",\"message\":\"Unable to launch curl to reach BlindVPN gateway.\"}".to_owned(),
+        ),
+        Err(_) => (
+            "502 Bad Gateway",
+            "{\"ok\":false,\"error\":\"gateway_unreachable\",\"message\":\"BlindVPN gateway request failed or timed out.\"}".to_owned(),
+        ),
+        Ok((code, body)) if body.is_empty() => (
             http_status_line(code),
             "{\"ok\":false,\"error\":\"empty_gateway_response\"}".to_owned(),
-        );
+        ),
+        Ok((code, body)) => (http_status_line(code), body),
     }
-    (http_status_line(code), body.to_owned())
 }
 
 pub(crate) fn proxy_gateway_get(api_base: &str, api_path: &str) -> Option<(&'static str, String)> {
-    let base = api_base.trim().trim_end_matches('/');
-    let full_url = format!("{base}{api_path}");
-    let proto = resolve_curl_proto(&full_url).ok()?;
-    let out = Command::new(curl_binary())
-        .args([
-            "-sS",
-            "--max-time",
-            "5",
-            "--proto",
-            proto,
-            "-w",
-            "\n%{http_code}",
-            "--",
-            &full_url,
-        ])
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let (body, code) = match text.rsplit_once('\n') {
-        Some((b, c)) => (b.trim(), c.trim().parse::<u16>().unwrap_or(502)),
-        None => ("", text.trim().parse::<u16>().unwrap_or(502)),
-    };
+    let (code, body) = proxy_gateway_request(api_base, api_path, None, "5").ok()?;
     if body.is_empty() || code != 200 {
         return None;
     }
-    Some((http_status_line(code), body.to_owned()))
+    Some((http_status_line(code), body))
 }
 
 pub(crate) fn json_escape(input: &str) -> String {

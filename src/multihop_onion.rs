@@ -140,6 +140,19 @@ pub fn seal_onion_2hop_with_opts(
     Ok((outer_frame, stats))
 }
 
+fn peel_hop_layer(
+    key: &[u8; 32],
+    frame: &[u8],
+    expected_msg_type: u8,
+    replay: Option<&mut ReplayWindow64>,
+) -> Result<(String, u16, Vec<u8>), VpnError> {
+    let pkt = open_wire_packet(key, frame, replay)?;
+    if pkt.msg_type != expected_msg_type {
+        return Err(VpnError::InvalidInput);
+    }
+    decode_route_blob(&pkt.payload)
+}
+
 /// Entry node peels only the outer layer to learn the next hop and forward
 /// the opaque inner `BVPN0001` packet.
 pub fn peel_entry_hop(
@@ -147,11 +160,8 @@ pub fn peel_entry_hop(
     outer_frame: &[u8],
     replay: Option<&mut ReplayWindow64>,
 ) -> Result<EntryPeelResult, VpnError> {
-    let pkt = open_wire_packet(entry_key, outer_frame, replay)?;
-    if pkt.msg_type != MSG_ONION_ENTRY {
-        return Err(VpnError::InvalidInput);
-    }
-    let (next_hop_host, next_hop_port, inner_packet) = decode_route_blob(&pkt.payload)?;
+    let (next_hop_host, next_hop_port, inner_packet) =
+        peel_hop_layer(entry_key, outer_frame, MSG_ONION_ENTRY, replay)?;
     Ok(EntryPeelResult {
         next_hop_host,
         next_hop_port,
@@ -166,11 +176,8 @@ pub fn peel_exit_hop(
     inner_frame: &[u8],
     replay: Option<&mut ReplayWindow64>,
 ) -> Result<ExitPeelResult, VpnError> {
-    let pkt = open_wire_packet(exit_key, inner_frame, replay)?;
-    if pkt.msg_type != MSG_DATA {
-        return Err(VpnError::InvalidInput);
-    }
-    let (target_host, target_port, payload) = decode_route_blob(&pkt.payload)?;
+    let (target_host, target_port, payload) =
+        peel_hop_layer(exit_key, inner_frame, MSG_DATA, replay)?;
     Ok(ExitPeelResult {
         target_host,
         target_port,

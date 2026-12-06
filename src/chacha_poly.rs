@@ -34,7 +34,7 @@ fn load_u32_le(src: &[u8], off: usize) -> u32 {
 }
 
 #[inline(always)]
-fn key_to_words(key: &[u8; 32]) -> [u32; 8] {
+pub fn key_to_words(key: &[u8; 32]) -> [u32; 8] {
     [
         load_u32_le(key, 0),
         load_u32_le(key, 4),
@@ -48,7 +48,7 @@ fn key_to_words(key: &[u8; 32]) -> [u32; 8] {
 }
 
 #[inline(always)]
-fn nonce_to_words(nonce: &[u8; 12]) -> [u32; 3] {
+pub fn nonce_to_words(nonce: &[u8; 12]) -> [u32; 3] {
     [
         load_u32_le(nonce, 0),
         load_u32_le(nonce, 4),
@@ -99,7 +99,7 @@ fn quarter_round_x4(x: &mut [[u32; 4]; 16], a: usize, b: usize, c: usize, d: usi
     }
 }
 
-fn chacha20_block_words(k: &[u32; 8], counter: u32, n: &[u32; 3]) -> [u32; 16] {
+pub fn chacha20_block_words(k: &[u32; 8], counter: u32, n: &[u32; 3]) -> [u32; 16] {
     let init = [
         CHACHA_CONST[0],
         CHACHA_CONST[1],

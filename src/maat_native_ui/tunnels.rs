@@ -47,7 +47,7 @@ fn teardown_tunnel_bundle(mut b: TunnelBundle) {
     }
 }
 
-/// Brings up SOCKS5 loopback, OS L3 TUN (or system proxy fallback) and BlindOps forwarders.
+/// Brings up SOCKS5 loopback and OS L3 TUN (or system proxy fallback).
 /// Blocking: runs on a worker thread in live mode.
 fn launch_tunnels(p: TunnelParams) -> TunnelBundle {
     let mut out = TunnelBundle::failed(p.socks_addr.clone());
