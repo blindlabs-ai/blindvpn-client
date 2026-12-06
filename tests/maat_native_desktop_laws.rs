@@ -448,11 +448,11 @@ fn maat_native_kill_switch_defaults_off_cycles_all_modes_and_persists() {
 fn maat_native_zero_founder_placeholder_and_generic_sign_in_hint() {
     let forbidden = concat!("founder", "@", "blindlabs.ai");
     let ui_src = concat!(
-        include_str!("../src/maat_native_ui/consts.rs"),
-        include_str!("../src/maat_native_ui/render.rs"),
-        include_str!("../src/maat_native_ui/actions.rs"),
-        include_str!("../src/maat_native_ui/types.rs"),
-        include_str!("../src/maat_native_ui/tunnels.rs"),
+        include_str!("../src/ui/maat_native_ui/consts.rs"),
+        include_str!("../src/ui/maat_native_ui/render.rs"),
+        include_str!("../src/ui/maat_native_ui/actions.rs"),
+        include_str!("../src/ui/maat_native_ui/types.rs"),
+        include_str!("../src/ui/maat_native_ui/tunnels.rs"),
     );
     assert!(!ui_src.contains(forbidden), "sign-in UI must never suggest an internal account");
     assert_eq!(INPUT_PLACEHOLDER, "16-digit account, share code, or email");

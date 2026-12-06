@@ -16,7 +16,7 @@ pub const DEFAULT_RELAY_WSS_URL: &str = "wss://blindlabs.ai/vpn/api/relay";
 static CAP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 
-const BLINDVPN_ICON_SVG: &str = include_str!("../desktop/assets/blindvpn.svg");
+const BLINDVPN_ICON_SVG: &str = include_str!("../../desktop/assets/blindvpn.svg");
 
 pub fn l3_fault_banner_for_mode(mode: KillSwitchMode) -> &'static str {
     match mode {

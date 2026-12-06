@@ -847,7 +847,7 @@ fn windows_teardown_plan_deletes_rules_routes_and_flushes_dns() {
 
 #[test]
 fn tun_windows_ffi_abi_and_wininet_invariants() {
-    let src = include_str!("../src/native_os/tun_windows.rs");
+    let src = include_str!("../src/os/native_os/tun_windows.rs");
     assert!(src.is_ascii(), "tun_windows.rs must be pure 7-bit ASCII");
     assert!(!src.contains(concat!(".cla", "mp(")));
     assert!(!src.contains(concat!("#[al", "low(")));
@@ -907,8 +907,8 @@ fn windows_winsock_sockbuf_wintun_wait_and_compartment_mss_fq_codel_counterfactu
     assert_ne!(WINSOCK_SO_SNDBUF, LINUX_SO_SNDBUF);
     assert_ne!(WINSOCK_SO_RCVBUF, LINUX_SO_RCVBUF);
 
-    let win_src = include_str!("../src/native_os/tun_windows.rs");
-    let linux_src = include_str!("../src/native_os/tun_linux.rs");
+    let win_src = include_str!("../src/os/native_os/tun_windows.rs");
+    let linux_src = include_str!("../src/os/native_os/tun_linux.rs");
     let cli_src = include_str!("../src/bin/blindvpn.rs");
 
     for required in [

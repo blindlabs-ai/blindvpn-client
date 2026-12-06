@@ -3,24 +3,24 @@
 //! BlindVPN (`BVPN0001`) native CLI, L3 UDP TUN client/server, & local SOCKS5/WSS daemon.
 
 #[cfg(target_os = "windows")]
-#[path = "../native_os/native_win32.rs"]
+#[path = "../os/native_os/native_win32.rs"]
 mod native_win32;
 #[cfg(target_os = "windows")]
-#[path = "../native_os/tun_windows.rs"]
+#[path = "../os/native_os/tun_windows.rs"]
 mod tun_windows;
 #[cfg(target_os = "macos")]
-#[path = "../native_os/native_macos.rs"]
+#[path = "../os/native_os/native_macos.rs"]
 mod native_macos;
 #[cfg(target_os = "macos")]
-#[path = "../native_os/tun_macos.rs"]
+#[path = "../os/native_os/tun_macos.rs"]
 mod tun_macos;
 #[cfg(target_os = "linux")]
-#[path = "../native_os/tun_linux.rs"]
+#[path = "../os/native_os/tun_linux.rs"]
 mod tun_linux;
 #[cfg(target_os = "linux")]
-#[path = "../native_os/udp_batch_linux.rs"]
+#[path = "../os/native_os/udp_batch_linux.rs"]
 mod udp_batch_linux;
-#[path = "../native_os/chacha_simd.rs"]
+#[path = "../os/native_os/chacha_simd.rs"]
 mod chacha_simd;
 
 #[cfg(target_os = "linux")]

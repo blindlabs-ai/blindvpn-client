@@ -609,7 +609,7 @@ USB 10/100/1000 LAN
 
 #[test]
 fn tun_macos_darwin_abi_constants_and_af_framing_are_exact() {
-    let src = include_str!("../src/native_os/tun_macos.rs");
+    let src = include_str!("../src/os/native_os/tun_macos.rs");
     assert!(src.is_ascii());
     assert!(src.contains("#![cfg(target_os = \"macos\")]"));
     for required in [
@@ -702,8 +702,8 @@ fn darwin_sockbuf_ladder_poll_and_exit_compartment_mss_fq_codel_counterfactuals(
     assert_ne!(DARWIN_SO_SNDBUF, LINUX_SO_SNDBUF);
     assert_ne!(DARWIN_SO_RCVBUF, LINUX_SO_RCVBUF);
 
-    let mac_src = include_str!("../src/native_os/tun_macos.rs");
-    let linux_src = include_str!("../src/native_os/tun_linux.rs");
+    let mac_src = include_str!("../src/os/native_os/tun_macos.rs");
+    let linux_src = include_str!("../src/os/native_os/tun_linux.rs");
     let cli_src = include_str!("../src/bin/blindvpn.rs");
 
     for required in [

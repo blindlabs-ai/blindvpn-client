@@ -4,39 +4,86 @@
 
 use core::fmt;
 
-pub mod boundary_fsm;
+// ============================================================================
+// Cryptographic Core (`src/crypto/`)
+// ============================================================================
+#[path = "crypto/chacha_poly.rs"]
 pub mod chacha_poly;
-pub mod client_support;
-pub mod compress_frame;
-mod compress_lzss;
-pub mod dns_turbo;
-pub mod fec_turbo;
+#[path = "crypto/handshake.rs"]
 pub mod handshake;
+#[path = "crypto/multihop_onion.rs"]
+pub mod multihop_onion;
+#[path = "crypto/poly1305.rs"]
+mod poly1305;
+#[path = "crypto/sha256_hkdf.rs"]
+pub mod sha256_hkdf;
+#[path = "crypto/wire_packet.rs"]
+pub mod wire_packet;
+#[path = "crypto/x25519_kdf.rs"]
+pub mod x25519_kdf;
+
+// ============================================================================
+// Transport, FEC, QoS, DNS & Relay (`src/transport/`)
+// ============================================================================
+#[path = "transport/boundary_fsm.rs"]
+pub mod boundary_fsm;
+#[path = "transport/compress_frame.rs"]
+pub mod compress_frame;
+#[path = "transport/compress_lzss.rs"]
+mod compress_lzss;
+#[path = "transport/dns_turbo/mod.rs"]
+pub mod dns_turbo;
+#[path = "transport/fec_turbo.rs"]
+pub mod fec_turbo;
+#[path = "transport/l3_downlink_qos/mod.rs"]
 pub mod l3_downlink_qos;
+#[path = "transport/l3_erasure_fec.rs"]
 pub mod l3_erasure_fec;
-pub mod leak_killswitch;
+#[path = "transport/live_relay/mod.rs"]
 pub mod live_relay;
+#[path = "transport/native_relay.rs"]
+pub mod native_relay;
+#[path = "transport/socks5_wss.rs"]
+pub mod socks5_wss;
+#[path = "transport/stream_qos/mod.rs"]
+pub mod stream_qos;
+#[path = "transport/udp_batch.rs"]
+pub mod udp_batch;
+#[path = "transport/vpn_l3_proto.rs"]
+pub mod vpn_l3_proto;
+
+// ============================================================================
+// OS Drivers, Kill-Switch & TUN Runners (`src/os/`)
+// ============================================================================
+#[path = "os/leak_killswitch.rs"]
+pub mod leak_killswitch;
+#[path = "os/os_drivers.rs"]
+pub mod os_drivers;
+#[path = "os/os_drivers_mobile.rs"]
+mod os_drivers_mobile;
+#[path = "os/vpn_l3_client/mod.rs"]
+pub mod vpn_l3_client;
+#[path = "os/vpn_l3_macos.rs"]
+pub mod vpn_l3_macos;
+#[path = "os/vpn_l3_windows.rs"]
+pub mod vpn_l3_windows;
+
+// ============================================================================
+// Maat Native UI, Canvas, X11 & Updater (`src/ui/`)
+// ============================================================================
+#[path = "ui/client_support.rs"]
+pub mod client_support;
+#[path = "ui/maat_native_canvas.rs"]
 pub mod maat_native_canvas;
+#[path = "ui/maat_native_ui/mod.rs"]
 pub mod maat_native_ui;
 #[cfg(unix)]
+#[path = "ui/maat_native_x11.rs"]
 pub mod maat_native_x11;
-pub mod multihop_onion;
-pub mod native_relay;
-pub mod os_drivers;
-mod os_drivers_mobile;
-mod poly1305;
+#[path = "ui/self_update.rs"]
 pub mod self_update;
-pub mod sha256_hkdf;
-pub mod socks5_wss;
+#[path = "ui/state_atom.rs"]
 pub mod state_atom;
-pub mod stream_qos;
-pub mod udp_batch;
-pub mod vpn_l3_client;
-pub mod vpn_l3_macos;
-pub mod vpn_l3_proto;
-pub mod vpn_l3_windows;
-pub mod wire_packet;
-pub mod x25519_kdf;
 
 pub use boundary_fsm::{
     classify_io_error_kind, classify_std_io_error, commutator_defect, io_error_tag_from_std,
