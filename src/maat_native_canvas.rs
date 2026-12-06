@@ -673,10 +673,13 @@ impl NativeFrameBuffer {
         let y0 = (cy - outer).max(0);
         let x1 = (cx + outer + 1).min(self.width as i32);
         let y1 = (cy + outer + 1).min(self.height as i32);
-        let pulse = 0.5 + 0.5 * (phase * 2.4).sin();
-        let ring_t = (phase * 0.45) % 1.0;
-        let pulse_r = (radius + 4.0 + ring_t * 26.0) * s;
-        let pulse_fade = 1.0 - ring_t;
+        let pulse = 0.5 + 0.5 * (phase * 2.2).sin();
+        let ring_t0 = (phase * 0.42).rem_euclid(1.0);
+        let ring_t1 = (phase * 0.42 + 0.5).rem_euclid(1.0);
+        let pulse_r0 = (radius + 3.0 + ring_t0 * 28.0) * s;
+        let pulse_r1 = (radius + 3.0 + ring_t1 * 28.0) * s;
+        let pulse_fade0 = (ring_t0 * std::f32::consts::PI).sin() * (1.0 - 0.30 * ring_t0);
+        let pulse_fade1 = (ring_t1 * std::f32::consts::PI).sin() * (1.0 - 0.30 * ring_t1);
         let accent = if connected {
             0x0034_D399
         } else if connecting {
@@ -718,11 +721,16 @@ impl NativeFrameBuffer {
                     self.blend_px(px, py, col, cov_to_alpha(track_hw - td));
                 }
 
-                // Expanding pulse ring when protected/connecting
+                // Dual staggered continuous pulse rings when protected/connecting (zero dead gaps)
                 if connected || connecting {
-                    let rd = (d - pulse_r).abs();
-                    if rd < pulse_hw {
-                        let cov = (1.0 - rd / pulse_hw) * pulse_fade * 0.55;
+                    let rd0 = (d - pulse_r0).abs();
+                    if rd0 < pulse_hw {
+                        let cov = (1.0 - rd0 / pulse_hw) * pulse_fade0 * 0.55;
+                        self.blend_px(px, py, accent, cov_to_alpha(cov));
+                    }
+                    let rd1 = (d - pulse_r1).abs();
+                    if rd1 < pulse_hw {
+                        let cov = (1.0 - rd1 / pulse_hw) * pulse_fade1 * 0.55;
                         self.blend_px(px, py, accent, cov_to_alpha(cov));
                     }
                 }

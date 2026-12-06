@@ -512,6 +512,8 @@ impl MaatX11Window {
                             out.push(NativeEvent::Backspace);
                         } else if ks == 0xFF0D || ks == 0xFF8D {
                             out.push(NativeEvent::Enter);
+                        } else if ks == 0xFF1B {
+                            out.push(NativeEvent::Escape);
                         } else if (0x20..=0x7E).contains(&ks) {
                             if let Some(mut ch) = char::from_u32(ks) {
                                 if (st & 2) != 0 && ch.is_ascii_alphabetic() {
@@ -782,7 +784,11 @@ pub fn run_native_x11_desktop() -> Result<(), String> {
                 break;
             }
         }
-        let sleep_ms = if had_events || need_draw { 16 } else { 100 };
+        let sleep_ms = if had_events || need_draw || app.wants_continuous_animation() {
+            crate::maat_native_ui::MAAT_FRAME_INTERVAL_MS
+        } else {
+            crate::maat_native_ui::MAAT_IDLE_SLEEP_MS
+        };
         std::thread::sleep(Duration::from_millis(sleep_ms));
     }
     Ok(())

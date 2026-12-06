@@ -1745,22 +1745,35 @@ impl L3TunProcessHandle {
         pass_code: &str,
         mode: KillSwitchMode,
     ) -> Result<Self, VpnError> {
-        if !pass_code.trim().starts_with("bp1_") {
+        Self::spawn_for_pass_with_endpoint(pass_code, mode, None)
+    }
+
+    pub fn spawn_for_pass_with_endpoint(
+        pass_code: &str,
+        mode: KillSwitchMode,
+        udp_endpoint: Option<&str>,
+    ) -> Result<Self, VpnError> {
+        let pass_trimmed = pass_code.trim();
+        if !pass_trimmed.starts_with("bp1_") {
             return Err(VpnError::InvalidInput);
         }
         if std::env::var("BLINDVPN_DISABLE_AUTO_TUN").ok().as_deref() == Some("1") {
             return Err(VpnError::IoError("L3 TUN auto-spawn disabled".to_owned()));
         }
+        let stdin_payload = match udp_endpoint.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(ep) => format!("{pass_trimmed} {ep}"),
+            None => pass_trimmed.to_owned(),
+        };
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             let (cmd, default_iface) = build_default_l3_command(mode)
                 .ok_or_else(|| VpnError::IoError("L3 TUN helper unavailable".to_owned()))?;
-            spawn_l3_child_and_wait_ready(cmd, pass_code, default_iface)
+            spawn_l3_child_and_wait_ready(cmd, &stdin_payload, default_iface)
                 .ok_or_else(|| VpnError::IoError("L3 TUN helper failed to start".to_owned()))
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         {
-            let _ = mode;
+            let _ = (mode, stdin_payload);
             Err(VpnError::IoError("L3 TUN unsupported on this platform".to_owned()))
         }
     }
@@ -1773,6 +1786,15 @@ impl L3TunProcessHandle {
     /// Non-throwing wrapper around `spawn_for_pass_with_mode`.
     pub fn try_spawn_with_mode(pass: &str, mode: KillSwitchMode) -> Option<Self> {
         Self::spawn_for_pass_with_mode(pass, mode).ok()
+    }
+
+    /// Non-throwing wrapper around `spawn_for_pass_with_endpoint`.
+    pub fn try_spawn_with_mode_and_endpoint(
+        pass: &str,
+        mode: KillSwitchMode,
+        udp_endpoint: Option<&str>,
+    ) -> Option<Self> {
+        Self::spawn_for_pass_with_endpoint(pass, mode, udp_endpoint).ok()
     }
 
     /// Non-throwing wrapper around `spawn_for_pass` (default `KillSwitchMode::Off`).

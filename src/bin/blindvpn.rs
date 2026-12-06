@@ -772,11 +772,18 @@ fn cmd_l3_connect(args: &[String]) -> Result<(), VpnError> {
         reader
             .read_line(&mut line)
             .map_err(|e| VpnError::IoError(e.to_string()))?;
-        let trimmed = line.trim().to_owned();
-        if !trimmed.starts_with("bp1_") {
+        let trimmed = line.trim();
+        let mut parts = trimmed.split_whitespace();
+        let pass_tok = parts.next().unwrap_or("");
+        if !pass_tok.starts_with("bp1_") {
             return Err(VpnError::InvalidInput);
         }
-        cli.pass = Some(trimmed);
+        cli.pass = Some(pass_tok.to_owned());
+        if let Some(ep) = parts.next() {
+            if !ep.is_empty() && cli.endpoint.is_none() {
+                cli.endpoint = Some(ep.to_owned());
+            }
+        }
         Some(reader)
     } else {
         None

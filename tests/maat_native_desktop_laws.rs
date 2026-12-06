@@ -447,7 +447,13 @@ fn maat_native_kill_switch_defaults_off_cycles_all_modes_and_persists() {
 #[test]
 fn maat_native_zero_founder_placeholder_and_generic_sign_in_hint() {
     let forbidden = concat!("founder", "@", "blindlabs.ai");
-    let ui_src = include_str!("../src/maat_native_ui.rs");
+    let ui_src = concat!(
+        include_str!("../src/maat_native_ui/consts.rs"),
+        include_str!("../src/maat_native_ui/render.rs"),
+        include_str!("../src/maat_native_ui/actions.rs"),
+        include_str!("../src/maat_native_ui/types.rs"),
+        include_str!("../src/maat_native_ui/tunnels.rs"),
+    );
     assert!(!ui_src.contains(forbidden), "sign-in UI must never suggest an internal account");
     assert_eq!(INPUT_PLACEHOLDER, "16-digit account, share code, or email");
     assert!(!INPUT_PLACEHOLDER.to_ascii_lowercase().contains("founder"));
@@ -552,27 +558,31 @@ fn maat_native_hidpi_retina_2x_fills_full_920x1440_buffer_and_keeps_logical_layo
     app.set_test_account("bp1_retina_test_pass", "****-****-****-2222", 365, true);
     app.set_test_tun_verified(true);
 
-    let mut fb_bg = NativeFrameBuffer::new_hidpi(460, 720, 2);
+    let lw = u32::from(DEFAULT_NATIVE_W);
+    let lh = u32::from(DEFAULT_NATIVE_H);
+    let pw = lw * 2;
+    let ph = lh * 2;
+    let mut fb_bg = NativeFrameBuffer::new_hidpi(lw, lh, 2);
     fb_bg.fill_obsidian_aurora(0.0);
 
-    let mut fb_off = NativeFrameBuffer::new_hidpi(460, 720, 2);
+    let mut fb_off = NativeFrameBuffer::new_hidpi(lw, lh, 2);
     assert_eq!(fb_off.scale, 2);
-    assert_eq!((fb_off.logical_width, fb_off.logical_height), (460, 720));
-    assert_eq!((fb_off.width, fb_off.height), (920, 1440));
-    assert_eq!(fb_off.pixels.len(), 920 * 1440);
+    assert_eq!((fb_off.logical_width, fb_off.logical_height), (lw, lh));
+    assert_eq!((fb_off.width, fb_off.height), (pw, ph));
+    assert_eq!(fb_off.pixels.len(), (pw * ph) as usize);
 
     app.render(&mut fb_off);
-    // `app.render()` calls `fb.resize(self.width, self.height)` in logical px; physical 2x must stay 920x1440.
-    assert_eq!((fb_off.width, fb_off.height, fb_off.scale), (920, 1440, 2));
-    assert_eq!((fb_off.logical_width, fb_off.logical_height), (460, 720));
+    // `app.render()` calls `fb.resize(self.width, self.height)` in logical px; physical 2x must stay 2x.
+    assert_eq!((fb_off.width, fb_off.height, fb_off.scale), (pw, ph, 2));
+    assert_eq!((fb_off.logical_width, fb_off.logical_height), (lw, lh));
 
     // Prove the lower-right quadrant (`x > 500, y > 800`) is richly painted with UI elements
     // (cards, kill-switch pills, account buttons, text) rather than left blank at 1x top-left.
     let mut lr_fg_pixels = 0usize;
     let mut lr_bright_pixels = 0usize;
-    for py in 801..1440usize {
-        let row = py * 920;
-        for px in 501..920usize {
+    for py in 801..(ph as usize) {
+        let row = py * (pw as usize);
+        for px in 501..(pw as usize) {
             let p = fb_off.pixels[row + px];
             if p != fb_bg.pixels[row + px] {
                 lr_fg_pixels += 1;
@@ -596,9 +606,9 @@ fn maat_native_hidpi_retina_2x_fills_full_920x1440_buffer_and_keeps_logical_layo
 
     // Counterfactual: connecting must visibly change the 2x Retina framebuffer (including orb + lower-right Ops/status).
     app.toggle_connect();
-    let mut fb_on = NativeFrameBuffer::new_hidpi(460, 720, 2);
+    let mut fb_on = NativeFrameBuffer::new_hidpi(lw, lh, 2);
     app.render(&mut fb_on);
-    assert_eq!((fb_on.width, fb_on.height), (920, 1440));
+    assert_eq!((fb_on.width, fb_on.height), (pw, ph));
     assert_ne!(fb_off.pixels, fb_on.pixels);
 
     // Retina 128x128 Dock icon: transparent outer corners, opaque emerald interior.
