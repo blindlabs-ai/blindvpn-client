@@ -444,8 +444,13 @@ impl NativeCockpitApp {
         );
         let chx = (zone_rect.0 + zone_rect.2 - 18) as f32;
         let chy = (zone_rect.1 + 28) as f32;
-        fb.draw_line_aa(chx - 3.0, chy - 4.5, chx + 1.5, chy, 1.5, C_MUTED);
-        fb.draw_line_aa(chx + 1.5, chy, chx - 3.0, chy + 4.5, 1.5, C_MUTED);
+        if self.location_picker_open {
+            fb.draw_line_aa(chx - 4.5, chy + 2.0, chx, chy - 2.5, 1.6, C_EMERALD_LT);
+            fb.draw_line_aa(chx, chy - 2.5, chx + 4.5, chy + 2.0, 1.6, C_EMERALD_LT);
+        } else {
+            fb.draw_line_aa(chx - 4.5, chy - 2.0, chx, chy + 2.5, 1.6, C_TEXT_2);
+            fb.draw_line_aa(chx, chy + 2.5, chx + 4.5, chy - 2.0, 1.6, C_TEXT_2);
+        }
 
         y += 56 + 8;
         // Kill-Switch card: header cycles modes; segmented pills select directly
@@ -841,14 +846,16 @@ impl NativeCockpitApp {
         inner_x: i32,
         inner_w: i32,
     ) {
-        // Frosted obsidian backdrop below titlebar
-        fb.fill_rect((0, TITLEBAR_H, w, h - TITLEBAR_H), 0x0004_070C, 196);
+        let anchor_bottom = self.hits.zone.1 + self.hits.zone.3;
+        fb.fill_rect((0, anchor_bottom, w, (h - anchor_bottom).max(0)), 0x0004_070C, 155);
+
         let max_rows = self.zones.len().max(1).min(6);
-        let row_h = 56;
-        let row_gap = 8;
-        let header_h = 50;
-        let sheet_h = header_h + (max_rows as i32) * (row_h + row_gap) + 16;
-        let sheet_y = ((h - TITLEBAR_H - sheet_h) / 2 + TITLEBAR_H).max(TITLEBAR_H + 16);
+        let row_h = 48;
+        let row_gap = 6;
+        let pad = 10;
+        let header_h = 30;
+        let sheet_h = header_h + (max_rows as i32) * (row_h + row_gap) + pad;
+        let sheet_y = (anchor_bottom + 4).min((h - 12 - sheet_h).max(TITLEBAR_H + 8));
         let sheet = (inner_x, sheet_y, inner_w, sheet_h);
         self.hits.zone_sheet = sheet;
         self.layout_rects.push(LayoutRect {
@@ -856,51 +863,32 @@ impl NativeCockpitApp {
             group: "modal",
             rect: sheet,
         });
-        fb.fill_round_rect(sheet, 16.0, 0x0010_1824, 0x000B_111B, Some(0x0026_3A4E));
+        fb.fill_round_rect(sheet, 12.0, 0x0010_1824, 0x000B_111B, Some(0x0026_4A48));
 
         let live_cnt = self.zones.iter().filter(|z| z.healthy).count();
         fb.draw_text_ex(
-            sheet.0 + 18,
-            sheet.1 + 17,
-            11.0,
+            sheet.0 + 14,
+            sheet.1 + 10,
+            10.0,
             WEIGHT_BOLD,
-            1.1,
-            180,
-            "SERVER LOCATION",
-            C_TEXT,
-        );
-        let pill_txt = format!("{live_cnt} Live");
-        let pill_w = NativeFrameBuffer::measure_text(&pill_txt, 11.0, 0.0) + 18;
-        let pill_r = (sheet.0 + 164, sheet.1 + 13, pill_w, 22);
-        fb.fill_round_rect(pill_r, 11.0, 0x000B_2A22, 0x000B_2A22, Some(0x0016_5E4A));
-        fb.draw_text_center(
-            pill_r.0 + pill_r.2 / 2,
-            vcenter(pill_r.1, pill_r.3, 11.0),
-            11.0,
-            WEIGHT_MEDIUM,
-            &pill_txt,
-            C_EMERALD_LT,
+            1.0,
+            220,
+            &format!("SELECT LOCATION  ({live_cnt} LIVE)"),
+            C_TEXT_2,
         );
 
-        let close_r = (sheet.0 + sheet.2 - 38, sheet.1 + 11, 26, 26);
+        let close_r = (sheet.0 + sheet.2 - 30, sheet.1 + 5, 22, 22);
         self.hits.zone_close = close_r;
         let ch = rect_contains(close_r, self.mouse_x, self.mouse_y);
-        fb.fill_round_rect(
-            close_r,
-            8.0,
-            if ch { 0x001F_2C3E } else { 0x0014_1E2C },
-            if ch { 0x001F_2C3E } else { 0x0014_1E2C },
-            Some(0x0024_3346),
-        );
         let cx = (close_r.0 + close_r.2 / 2) as f32;
         let cy = (close_r.1 + close_r.3 / 2) as f32;
-        let xcol = if ch { C_TEXT } else { C_TEXT_2 };
-        fb.draw_line_aa(cx - 4.0, cy - 4.0, cx + 4.0, cy + 4.0, 1.5, xcol);
-        fb.draw_line_aa(cx + 4.0, cy - 4.0, cx - 4.0, cy + 4.0, 1.5, xcol);
+        let xcol = if ch { C_TEXT } else { C_MUTED };
+        fb.draw_line_aa(cx - 3.5, cy - 3.5, cx + 3.5, cy + 3.5, 1.5, xcol);
+        fb.draw_line_aa(cx + 3.5, cy - 3.5, cx - 3.5, cy + 3.5, 1.5, xcol);
 
         let mut ry = sheet.1 + header_h;
         for (idx, zone) in self.zones.iter().take(max_rows).enumerate() {
-            let row = (sheet.0 + 14, ry, sheet.2 - 28, row_h);
+            let row = (sheet.0 + 10, ry, sheet.2 - 20, row_h);
             self.hits.zone_rows.push(row);
             self.layout_rects.push(LayoutRect {
                 name: "zone_row",
@@ -916,65 +904,47 @@ impl NativeCockpitApp {
             } else {
                 (0x0011_1924, 0x000E_151F, C_HAIRLINE)
             };
-            fb.fill_round_rect(row, 11.0, bg_t, bg_b, Some(border));
+            fb.fill_round_rect(row, 9.0, bg_t, bg_b, Some(border));
 
-            // Selection indicator dot
-            let dot_x = (row.0 + 18) as f32;
+            let dot_x = (row.0 + 16) as f32;
             let dot_y = (row.1 + row.3 / 2) as f32;
-            if selected {
-                fb.fill_circle(dot_x, dot_y, 5.0, C_EMERALD_LT, 255);
-            } else {
-                fb.fill_circle(dot_x, dot_y, 4.5, 0x0024_3346, 255);
-            }
+            fb.fill_circle(
+                dot_x,
+                dot_y,
+                if selected { 4.5 } else { 3.5 },
+                if selected { C_EMERALD_LT } else { 0x002C_3D52 },
+                255,
+            );
 
             let clean_label = zone.label.trim_end_matches(" (Live)");
-            let sub = zone
-                .udp_endpoint
-                .as_deref()
-                .unwrap_or("Auto-routed edge");
+            let sub = zone.udp_endpoint.as_deref().unwrap_or("Auto-routed edge");
             let badge_txt = match (zone.healthy, zone.ewma_ms) {
                 (true, Some(ms)) => format!("{ms} ms"),
                 (true, None) => "Live".to_owned(),
                 (false, _) => "Offline".to_owned(),
             };
             let badge_col = if zone.healthy { C_EMERALD_LT } else { C_RED };
-            let badge_w = NativeFrameBuffer::measure_text(&badge_txt, 12.0, 0.0) + 18;
-            let badge_r = (row.0 + row.2 - badge_w - 12, row.1 + 16, badge_w, 24);
+            let badge_w = NativeFrameBuffer::measure_text(&badge_txt, 11.5, 0.0) + 16;
+            let badge_r = (row.0 + row.2 - badge_w - 10, row.1 + 13, badge_w, 22);
             fb.fill_round_rect(
                 badge_r,
-                12.0,
+                11.0,
                 if zone.healthy { 0x000B_2620 } else { 0x002D_1116 },
                 if zone.healthy { 0x000B_2620 } else { 0x002D_1116 },
                 Some(if zone.healthy { 0x0016_5E4A } else { 0x007F_1D1D }),
             );
             fb.draw_text_center(
                 badge_r.0 + badge_r.2 / 2,
-                vcenter(badge_r.1, badge_r.3, 12.0),
-                12.0,
+                vcenter(badge_r.1, badge_r.3, 11.5),
+                11.5,
                 WEIGHT_MEDIUM,
                 &badge_txt,
                 badge_col,
             );
 
-            let text_max = (badge_r.0 - (row.0 + 40)).max(80);
-            fb.draw_text(
-                row.0 + 34,
-                row.1 + 11,
-                14.0,
-                WEIGHT_MEDIUM,
-                text_max,
-                clean_label,
-                C_TEXT,
-            );
-            fb.draw_text(
-                row.0 + 34,
-                row.1 + 31,
-                11.5,
-                WEIGHT_REGULAR,
-                text_max,
-                sub,
-                C_MUTED,
-            );
+            let text_max = (badge_r.0 - (row.0 + 36)).max(80);
+            fb.draw_text(row.0 + 30, row.1 + 8, 13.5, WEIGHT_MEDIUM, text_max, clean_label, C_TEXT);
+            fb.draw_text(row.0 + 30, row.1 + 26, 11.0, WEIGHT_REGULAR, text_max, sub, C_MUTED);
             ry += row_h + row_gap;
         }
     }

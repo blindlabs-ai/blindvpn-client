@@ -511,7 +511,7 @@ impl NativeCockpitApp {
             }
         }
         if self.location_picker_open {
-            if rect_contains(self.hits.zone_close, x, y) {
+            if rect_contains(self.hits.zone_close, x, y) || rect_contains(self.hits.zone, x, y) {
                 self.location_picker_open = false;
                 self.dirty = true;
                 return;
