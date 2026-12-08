@@ -1,14 +1,14 @@
 <p align="center">
-  <a href="https://blindlabs.ai/vpn/">
+  <a href="https://blindvpn.lol/">
     <img src="docs/banner.svg" alt="BlindVPN Client -- Privacy that makes your internet better" width="100%">
   </a>
 </p>
 
 <p align="center">
   <strong>Standalone, zero-dependency, post-quantum Layer-3 VPN client in Rust.</strong><br>
-  <a href="https://blindlabs.ai/vpn/">Website &amp; Downloads</a> &middot;
+  <a href="https://blindvpn.lol/">Website &amp; Downloads</a> &middot;
   <a href="https://github.com/blindlabs-ai/blindvpn-client/releases/latest">Android APK (Direct Install)</a> &middot;
-  <a href="https://blindlabs.ai/vpn/downloads/SHA256SUMS">Verified SHA256SUMS</a> &middot;
+  <a href="https://blindvpn.lol/downloads/SHA256SUMS">Verified SHA256SUMS</a> &middot;
   <a href="#build-from-source">Build From Source</a> &middot;
   <a href="#security-architecture">Security</a>
 </p>
@@ -25,8 +25,8 @@ Other VPNs add layers between you and the web -- heavy `185 MB` Electron apps, c
 - **Invisible footprint:** Single `< 3 MB` native binary (`~6 MB` RAM, `0%` idle CPU) with **zero external Rust crates** (`[dependencies]` is empty).
 
 <p align="center">
-  <a href="https://blindlabs.ai/vpn/">
-    <img src="docs/website-preview.png" alt="BlindVPN Website Preview (https://blindlabs.ai/vpn/)" width="88%">
+  <a href="https://blindvpn.lol/">
+    <img src="docs/website-preview.png" alt="BlindVPN Website Preview (https://blindvpn.lol/)" width="88%">
   </a>
 </p>
 
@@ -42,7 +42,7 @@ Other VPNs add layers between you and the web -- heavy `185 MB` Electron apps, c
 
 - **`0` External Dependencies:** Every cryptographic primitive (RFC 8439 ChaCha20-Poly1305 with AVX2/NEON acceleration, RFC 7748 X25519, SHA-256, HKDF-SHA256, PQ-hybrid handshake), wire framing, replay protection, kill-switch policy, and native desktop GUI is auditable in-tree Rust (`std` only).
 - **`#![forbid(unsafe_code)]` Core:** [src/lib.rs](src/lib.rs) enforces `#![forbid(unsafe_code)]` across the entire library crate. Minimal OS TUN/GUI FFI and SIMD intrinsics are isolated strictly inside [src/native_os/](src/native_os).
-- **Verified Self-Updates:** [src/self_update.rs](src/self_update.rs) checks SHA-256 digests against `https://blindlabs.ai/vpn/downloads/SHA256SUMS` before atomic replacement.
+- **Verified Self-Updates:** [src/self_update.rs](src/self_update.rs) checks SHA-256 digests against `https://blindvpn.lol/downloads/SHA256SUMS` before atomic replacement.
 - **Honest Networking:** Encrypted HTTPS/QUIC payloads pass through untouched (`1.00x`).
 
 ---
@@ -89,3 +89,15 @@ sudo ./target/release/blindvpn l3-connect --pass bp1_...
 ## License
 
 Licensed under the **GNU General Public License v3.0 only (`GPL-3.0-only`)**. See [LICENSE](LICENSE) for full terms.
+
+---
+
+## Live Guides, Benchmarks & Ecosystem
+
+- **Official Website & Downloads:** [https://blindvpn.lol/](https://blindvpn.lol/)
+- **Guides & Benchmarks Hub:** [https://blindvpn.lol/guides/](https://blindvpn.lol/guides/)
+  - Platforms: [Linux VPN](https://blindvpn.lol/guides/linux-vpn/) | [Android VPN](https://blindvpn.lol/guides/android-vpn/) | [Windows VPN](https://blindvpn.lol/guides/windows-vpn/) | [macOS VPN](https://blindvpn.lol/guides/macos-vpn/)
+  - Technical & Comparisons: [Post-Quantum VPN](https://blindvpn.lol/guides/post-quantum-vpn/) | [Gaming Low-Ping VPN](https://blindvpn.lol/guides/gaming-low-ping-vpn/) | [BlindVPN vs Mullvad](https://blindvpn.lol/guides/mullvad-alternative/) | [BlindVPN vs NordVPN & ProtonVPN](https://blindvpn.lol/guides/nordvpn-protonvpn-alternative/) | [Anonymous Crypto VPN](https://blindvpn.lol/guides/anonymous-crypto-vpn/) | [Prepaid $9/yr VPN](https://blindvpn.lol/guides/cheap-prepaid-vpn/)
+- **In-Browser WASM Verification Lab:** [https://blindvpn.lol/lab](https://blindvpn.lol/lab)
+- **30% Partner Portal:** [https://blindvpn.lol/earn](https://blindvpn.lol/earn)
+- **Built by Blind Labs:** [https://blindlabs.ai/](https://blindlabs.ai/) | [Drop-In Encrypted Engine](https://blindlabs.ai/dropin/) | [Managed Hosting](https://blindlabs.ai/host/)
