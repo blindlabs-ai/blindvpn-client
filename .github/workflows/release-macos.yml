@@ -1,0 +1,130 @@
+name: macOS Release Build, Sign & Notarize
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "src/os/vpn_l3_macos.rs"
+      - "src/os/native_os/tun_macos.rs"
+      - "src/os/native_os/native_macos.rs"
+      - "src/bin/blindvpn.rs"
+      - "desktop/macos/**"
+      - "tests/vpn_l3_macos_laws.rs"
+      - ".github/workflows/release-macos.yml"
+
+jobs:
+  build-macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            target: aarch64-apple-darwin
+            artifact: blindvpn-macos-arm64
+          - os: macos-13
+            target: x86_64-apple-darwin
+            artifact: blindvpn-macos-x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify zero external dependencies
+        run: |
+          if grep -q '"source =' Cargo.lock; then
+            echo "ERROR: External crate dependency found in Cargo.lock" >&2
+            exit 1
+          fi
+
+      - name: Install Rust target (${{ matrix.target }})
+        run: rustup target add ${{ matrix.target }}
+
+      - name: Run release test suite (offline)
+        run: env -u RUSTFLAGS cargo test --release --offline
+
+      - name: Build zero-dependency binary (${{ matrix.artifact }})
+        run: |
+          set -euo pipefail
+          env -u RUSTFLAGS cargo build --release --offline --target ${{ matrix.target }} --bin blindvpn
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/blindvpn" "dist/${{ matrix.artifact }}"
+          chmod 0755 "dist/${{ matrix.artifact }}"
+          "./dist/${{ matrix.artifact }}" selftest
+
+      - name: Developer ID codesign & notarization (when configured)
+        env:
+          APPLE_DEVELOPER_ID_P12: ${{ secrets.APPLE_DEVELOPER_ID_P12 }}
+          APPLE_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          APPLE_NOTARY_KEY_P8: ${{ secrets.APPLE_NOTARY_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          BIN="dist/${{ matrix.artifact }}"
+          if [ -z "${APPLE_DEVELOPER_ID_P12:-}" ] || [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            echo "Signing status: unsigned (Apple Developer ID secrets not configured)"
+          else
+            KEYCHAIN_PATH="${RUNNER_TEMP}/blindvpn-signing.keychain-db"
+            KEYCHAIN_PASS="$(openssl rand -hex 24)"
+            P12_PATH="${RUNNER_TEMP}/dev-id.p12"
+            NOTARY_KEY_PATH="${RUNNER_TEMP}/notary-key.p8"
+            ZIP_PATH="${RUNNER_TEMP}/${{ matrix.artifact }}.zip"
+
+            echo "${APPLE_DEVELOPER_ID_P12}" | base64 --decode > "${P12_PATH}"
+            security create-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+            security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
+            security unlock-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+            security import "${P12_PATH}" -k "${KEYCHAIN_PATH}" -P "${APPLE_DEVELOPER_ID_P12_PASSWORD}" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+            security list-keychains -d user -s "${KEYCHAIN_PATH}"
+
+            codesign --force --timestamp --options runtime --sign "${APPLE_SIGNING_IDENTITY}" "${BIN}"
+            codesign --verify --strict --verbose=2 "${BIN}"
+
+            if [ -n "${APPLE_NOTARY_KEY_P8:-}" ]; then
+              printf "%s\n" "${APPLE_NOTARY_KEY_P8}" > "${NOTARY_KEY_PATH}"
+              chmod 0600 "${NOTARY_KEY_PATH}"
+              ditto -c -k --keepParent "${BIN}" "${ZIP_PATH}"
+              xcrun notarytool submit "${ZIP_PATH}" \
+                --key "${NOTARY_KEY_PATH}" \
+                --key-id "${APPLE_NOTARY_KEY_ID}" \
+                --issuer "${APPLE_NOTARY_ISSUER_ID}" \
+                --wait
+            fi
+          fi
+          (cd dist && shasum -a 256 "${{ matrix.artifact }}" > "SHA256SUMS.macos.${{ matrix.artifact }}")
+
+      - name: Clean up ephemeral Apple signing keychain
+        if: always()
+        run: |
+          security delete-keychain "${RUNNER_TEMP}/blindvpn-signing.keychain-db" >/dev/null 2>&1 || true
+          rm -f "${RUNNER_TEMP}/dev-id.p12" "${RUNNER_TEMP}/notary-key.p8" "${RUNNER_TEMP}/${{ matrix.artifact }}.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            dist/${{ matrix.artifact }}
+            dist/SHA256SUMS.macos.${{ matrix.artifact }}
+
+  checksums:
+    needs: build-macos
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Combine SHA256SUMS.macos
+        run: |
+          cat dist/SHA256SUMS.macos.* > dist/SHA256SUMS.macos
+          cat dist/SHA256SUMS.macos
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SHA256SUMS.macos
+          path: dist/SHA256SUMS.macos
