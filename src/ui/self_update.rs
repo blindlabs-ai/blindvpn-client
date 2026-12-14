@@ -187,6 +187,9 @@ fn fetch_text_curl(url: &str, timeout_secs: &str) -> Result<String, String> {
     let out = Command::new(curl_binary())
         .args([
             "-sS",
+            "-L",
+            "--max-redirs",
+            "5",
             "--max-time",
             timeout_secs,
             "--proto",
@@ -223,6 +226,9 @@ fn download_file_curl(url: &str, dest: &Path, timeout_secs: &str) -> Result<&'st
     let out = Command::new(curl_binary())
         .args([
             "-sS",
+            "-L",
+            "--max-redirs",
+            "5",
             "--max-time",
             timeout_secs,
             "--proto",

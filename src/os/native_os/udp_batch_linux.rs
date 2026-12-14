@@ -14,7 +14,7 @@ use std::os::fd::AsRawFd;
 use std::ptr;
 
 /// Maximum datagrams transferred per `recvmmsg` / `sendmmsg` syscall.
-pub const UDP_BATCH_CAP: usize = 32;
+pub const UDP_BATCH_CAP: usize = 64;
 
 /// Per-slot datagram buffer capacity (covers 1420 B VPN MTU + wire framing).
 pub const UDP_BATCH_BUF_BYTES: usize = 2048;
@@ -506,14 +506,15 @@ mod unit_tests {
             let payload = vec![seq as u8; 64 + seq];
             assert!(batch.push(&payload, dst));
         }
-        assert_eq!(batch.len(), 32);
+        assert_eq!(batch.len(), UDP_BATCH_CAP);
 
         batch.shift_unsent(0);
-        assert_eq!(batch.len(), 32);
+        assert_eq!(batch.len(), UDP_BATCH_CAP);
 
+        let rem = UDP_BATCH_CAP - 13;
         batch.shift_unsent(13);
-        assert_eq!(batch.len(), 19);
-        for i in 0..19 {
+        assert_eq!(batch.len(), rem);
+        for i in 0..rem {
             let orig_seq = 13 + i;
             assert_eq!(batch.lens[i], 64 + orig_seq);
             assert!(batch.bufs[i][..batch.lens[i]]
@@ -529,7 +530,7 @@ mod unit_tests {
             );
         }
 
-        batch.shift_unsent(19);
+        batch.shift_unsent(rem);
         assert!(batch.is_empty());
     }
 }

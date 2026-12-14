@@ -540,6 +540,8 @@ pub fn apply_linux_tun_routes(cfg: &LinuxTunNetConfig) -> Result<LinuxTunRouteGu
         return Err(err);
     }
 
+    tune_linux_tun_qdisc_best_effort(&iface);
+
     if let Some(ref ruleset) = ruleset_opt {
         if let Err(err) = run_nft_stdin(ruleset) {
             let _ = teardown_linux_tun_routes(&mut guard);
@@ -549,6 +551,61 @@ pub fn apply_linux_tun_routes(cfg: &LinuxTunNetConfig) -> Result<LinuxTunRouteGu
     }
 
     Ok(guard)
+}
+
+/// Replaces default `fq_codel` (which ECN-marks local TUN bursts and caps single-stream
+/// Linux TCP upload at ~5-9 Mbps) with `fq` pacing (`flow_limit 2048` to avoid 100p
+/// high-BDP tail drops), `txqueuelen 2000`, and `initcwnd 32 initrwnd 64` (best-effort).
+pub fn tune_linux_tun_qdisc_best_effort(iface: &str) {
+    let Ok(valid) = validate_linux_iface(iface) else {
+        return;
+    };
+    if let Some(ip_bin) = find_tool(&["/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip"]) {
+        let _ = Command::new(ip_bin)
+            .args(["link", "set", "dev", valid, "txqueuelen", "2000"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        for prefix in ["0.0.0.0/1", "128.0.0.0/1"] {
+            let _ = Command::new(ip_bin)
+                .args([
+                    "route", "change", prefix, "dev", valid, "initcwnd", "32", "initrwnd", "64",
+                ])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+    if let Some(tc_bin) = find_tool(&["/usr/sbin/tc", "/sbin/tc", "/usr/bin/tc", "/bin/tc"]) {
+        let high_bdp_ok = Command::new(tc_bin)
+            .args([
+                "qdisc",
+                "replace",
+                "dev",
+                valid,
+                "root",
+                "fq",
+                "limit",
+                "20000",
+                "flow_limit",
+                "2048",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !high_bdp_ok {
+            let _ = Command::new(tc_bin)
+                .args(["qdisc", "replace", "dev", valid, "root", "fq"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
 }
 
 /// Idempotently removes the `nftables` kill-switch table (if installed), tunnel

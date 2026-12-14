@@ -22,9 +22,10 @@ use crate::wire_packet::{
 use crate::VpnError;
 
 use super::consts::{
-    DEFAULT_KEEPALIVE_INTERVAL, MAX_TUN_DRAIN_PER_TICK, MAX_UDP_DRAIN_PER_TICK,
-    ROAM_REBIND_COOLDOWN, ROAM_RX_SILENCE_THRESHOLD, SLEEP_WAKE_WALL_JUMP_THRESHOLD,
-    WIRE_OVERHEAD_RESERVE,
+    CLIENT_UPLINK_CODEL_INTERVAL_US, CLIENT_UPLINK_CODEL_TARGET_US,
+    CLIENT_UPLINK_MAX_QUEUED_BYTES, DEFAULT_KEEPALIVE_INTERVAL, MAX_TUN_DRAIN_PER_TICK,
+    MAX_UDP_DRAIN_PER_TICK, ROAM_REBIND_COOLDOWN, ROAM_RX_SILENCE_THRESHOLD,
+    SLEEP_WAKE_WALL_JUMP_THRESHOLD, WIRE_OVERHEAD_RESERVE,
 };
 use super::types::{L3ClientConfig, L3ClientStats, L3UdpClient};
 
@@ -224,7 +225,13 @@ impl L3UdpClient {
             tx_scratch: Vec::with_capacity(MAX_L3_PACKET_LEN + WIRE_OVERHEAD_RESERVE),
             rx_scratch: Vec::with_capacity(MAX_L3_PACKET_LEN + WIRE_OVERHEAD_RESERVE),
             qos_scratch: Vec::with_capacity(MAX_L3_PACKET_LEN),
-            uplink_pacer: L3FlowFairPacer::new(),
+            rx_gro_buf: Vec::with_capacity(64 * MAX_L3_PACKET_LEN),
+            rx_gro_ranges: Vec::with_capacity(64),
+            uplink_pacer: L3FlowFairPacer::with_config(
+                CLIENT_UPLINK_MAX_QUEUED_BYTES,
+                CLIENT_UPLINK_CODEL_TARGET_US,
+                CLIENT_UPLINK_CODEL_INTERVAL_US,
+            ),
             fec_rx: L3ErasureFecReceiver::new(),
             fec_out: Vec::with_capacity(4),
             stats,
@@ -457,6 +464,8 @@ impl L3UdpClient {
                 Ok(0) => break,
                 Ok(count) => {
                     let mut brake_tripped = false;
+                    self.rx_gro_buf.clear();
+                    self.rx_gro_ranges.clear();
                     for idx in 0..count {
                         let Some((dgram, from)) = batch.recv_packet(idx) else {
                             continue;
@@ -520,21 +529,9 @@ impl L3UdpClient {
                                     }
                                     MSG_DATA => {
                                         if ip_packet_version(&self.rx_scratch).is_some() {
-                                            let (wrote, tripped) =
-                                                try_io_with_brake(&mut self.boundary_fsm, || {
-                                                    tun.write_packet(&self.rx_scratch)
-                                                })?;
-                                            if wrote {
-                                                self.stats.tun_packets_rx =
-                                                    self.stats.tun_packets_rx.saturating_add(1);
-                                            } else {
-                                                self.stats.tun_write_drops =
-                                                    self.stats.tun_write_drops.saturating_add(1);
-                                            }
-                                            if tripped {
-                                                brake_tripped = true;
-                                                break;
-                                            }
+                                            let start = self.rx_gro_buf.len();
+                                            self.rx_gro_buf.extend_from_slice(&self.rx_scratch);
+                                            self.rx_gro_ranges.push((start, self.rx_gro_buf.len()));
                                         } else {
                                             self.stats.bad_frames =
                                                 self.stats.bad_frames.saturating_add(1);
@@ -560,6 +557,32 @@ impl L3UdpClient {
                             }
                             Err(_) => {
                                 self.stats.bad_frames = self.stats.bad_frames.saturating_add(1);
+                            }
+                        }
+                    }
+                    if !self.rx_gro_ranges.is_empty() {
+                        let expected = self.rx_gro_ranges.len();
+                        match tun.write_packets_batch(&self.rx_gro_buf, &self.rx_gro_ranges) {
+                            Ok(wrote) => {
+                                self.boundary_fsm.record_io_ok();
+                                self.stats.tun_packets_rx =
+                                    self.stats.tun_packets_rx.saturating_add(wrote as u64);
+                                self.stats.tun_write_drops = self
+                                    .stats
+                                    .tun_write_drops
+                                    .saturating_add(expected.saturating_sub(wrote) as u64);
+                            }
+                            Err(e)
+                                if classify_std_io_error(&e)
+                                    == IoFaultClass::TransientBackpressure =>
+                            {
+                                self.stats.tun_write_drops =
+                                    self.stats.tun_write_drops.saturating_add(expected as u64);
+                                brake_tripped |= self.boundary_fsm.on_transient_io().brake_tripped;
+                            }
+                            Err(e) => {
+                                self.boundary_fsm.step(BoundaryEvent::FatalIoFault);
+                                return Err(VpnError::IoError(e.to_string()));
                             }
                         }
                     }
@@ -591,91 +614,96 @@ impl L3UdpClient {
         }
 
         let mut tun_buf = [0u8; MAX_L3_PACKET_LEN];
-        const QOS_MICRO_BATCH: usize = 32;
+        const UPLINK_MICRO_BATCH: usize = 64;
         let mut tun_total = 0usize;
+        let mut direct_mode = self.uplink_pacer.is_empty();
         while tun_total < MAX_TUN_DRAIN_PER_TICK {
+            let mut batch_sent = 0usize;
             let mut batch_enq = 0usize;
-            while batch_enq < QOS_MICRO_BATCH && tun_total < MAX_TUN_DRAIN_PER_TICK {
-                match tun.read_packet(&mut tun_buf) {
-                    Ok(n) if n > 0 => {
-                        let pkt = &tun_buf[..n];
-                        if ip_packet_version(pkt).is_none() {
-                            self.stats.bad_frames = self.stats.bad_frames.saturating_add(1);
-                            continue;
+            let mut brake_tripped = false;
+            if direct_mode {
+                while batch_sent < UPLINK_MICRO_BATCH && tun_total < MAX_TUN_DRAIN_PER_TICK {
+                    match tun.read_packet(&mut tun_buf) {
+                        Ok(n) if n > 0 => {
+                            let pkt = &tun_buf[..n];
+                            if ip_packet_version(pkt).is_none() {
+                                self.stats.bad_frames = self.stats.bad_frames.saturating_add(1);
+                                continue;
+                            }
+                            tun_total += 1;
+                            let (tripped, dropped) = self.stage_uplink_pkt(pkt, batch)?;
+                            if dropped {
+                                direct_mode = false;
+                            }
+                            progressed = true;
+                            batch_sent += 1;
+                            if tripped {
+                                brake_tripped = true;
+                                break;
+                            }
                         }
-                        let pkt_us = self.epoch.elapsed().as_micros() as u64;
-                        let _ = self.uplink_pacer.enqueue(pkt, pkt_us);
-                        batch_enq += 1;
-                        tun_total += 1;
+                        Ok(_) => break,
+                        Err(e)
+                            if classify_std_io_error(&e) == IoFaultClass::TransientBackpressure =>
+                        {
+                            break;
+                        }
+                        Err(e) => {
+                            self.boundary_fsm.step(BoundaryEvent::FatalIoFault);
+                            return Err(VpnError::IoError(e.to_string()));
+                        }
                     }
-                    Ok(_) => break,
-                    Err(e) if classify_std_io_error(&e) == IoFaultClass::TransientBackpressure => {
+                }
+            } else {
+                while batch_enq < UPLINK_MICRO_BATCH && tun_total < MAX_TUN_DRAIN_PER_TICK {
+                    match tun.read_packet(&mut tun_buf) {
+                        Ok(n) if n > 0 => {
+                            let pkt = &tun_buf[..n];
+                            if ip_packet_version(pkt).is_none() {
+                                self.stats.bad_frames = self.stats.bad_frames.saturating_add(1);
+                                continue;
+                            }
+                            let pkt_us = self.epoch.elapsed().as_micros() as u64;
+                            let _ = self.uplink_pacer.enqueue(pkt, pkt_us);
+                            batch_enq += 1;
+                            tun_total += 1;
+                        }
+                        Ok(_) => break,
+                        Err(e)
+                            if classify_std_io_error(&e) == IoFaultClass::TransientBackpressure =>
+                        {
+                            break;
+                        }
+                        Err(e) => {
+                            self.boundary_fsm.step(BoundaryEvent::FatalIoFault);
+                            return Err(VpnError::IoError(e.to_string()));
+                        }
+                    }
+                }
+                let deq_us = self.epoch.elapsed().as_micros() as u64;
+                while batch_sent < UPLINK_MICRO_BATCH {
+                    if self
+                        .uplink_pacer
+                        .dequeue_into(deq_us, &mut self.qos_scratch)
+                        .is_none()
+                    {
                         break;
                     }
-                    Err(e) => {
-                        self.boundary_fsm.step(BoundaryEvent::FatalIoFault);
-                        return Err(VpnError::IoError(e.to_string()));
+                    let pkt_len = self.qos_scratch.len();
+                    tun_buf[..pkt_len].copy_from_slice(&self.qos_scratch[..pkt_len]);
+                    let (tripped, _) = self.stage_uplink_pkt(&tun_buf[..pkt_len], batch)?;
+                    progressed = true;
+                    batch_sent += 1;
+                    if tripped {
+                        brake_tripped = true;
+                        break;
                     }
+                }
+                if self.uplink_pacer.is_empty() {
+                    direct_mode = true;
                 }
             }
-            let deq_us = self.epoch.elapsed().as_micros() as u64;
-            let mut batch_deq = 0usize;
-            let mut brake_tripped = false;
-            while batch_deq < QOS_MICRO_BATCH {
-                if self
-                    .uplink_pacer
-                    .dequeue_into(deq_us, &mut self.qos_scratch)
-                    .is_none()
-                {
-                    break;
-                }
-                seal_wire_packet_into(
-                    &self.keys.tx_key,
-                    MSG_DATA,
-                    0,
-                    self.keys.session_id,
-                    self.tx_counter,
-                    &self.qos_scratch,
-                    &mut self.tx_scratch,
-                )?;
-                self.tx_counter = self.tx_counter.saturating_add(1);
-                if !batch.push_send(&self.tx_scratch, self.server_sa) {
-                    let (sent, drops) = batch.flush_sends(&self.socket);
-                    if sent > 0 {
-                        self.last_tx = Instant::now();
-                        self.boundary_fsm.record_io_ok();
-                        self.stats.tun_packets_tx =
-                            self.stats.tun_packets_tx.saturating_add(sent as u64);
-                    }
-                    if drops > 0 {
-                        self.stats.udp_send_drops =
-                            self.stats.udp_send_drops.saturating_add(drops as u64);
-                        if self.boundary_fsm.on_transient_io().brake_tripped {
-                            brake_tripped = true;
-                        }
-                    }
-                    if !batch.push_send(&self.tx_scratch, self.server_sa) {
-                        let (sent_one, tripped) = self.send_tx_scratch()?;
-                        if sent_one {
-                            self.last_tx = Instant::now();
-                            self.stats.tun_packets_tx =
-                                self.stats.tun_packets_tx.saturating_add(1);
-                        } else {
-                            self.stats.udp_send_drops =
-                                self.stats.udp_send_drops.saturating_add(1);
-                        }
-                        if tripped {
-                            brake_tripped = true;
-                        }
-                    }
-                }
-                progressed = true;
-                batch_deq += 1;
-                if brake_tripped {
-                    break;
-                }
-            }
-            if batch_deq > 0 {
+            if batch_sent > 0 {
                 let (sent, drops) = batch.flush_sends(&self.socket);
                 if sent > 0 {
                     self.last_tx = Instant::now();
@@ -686,12 +714,13 @@ impl L3UdpClient {
                 if drops > 0 {
                     self.stats.udp_send_drops =
                         self.stats.udp_send_drops.saturating_add(drops as u64);
+                    direct_mode = false;
                     if self.boundary_fsm.on_transient_io().brake_tripped {
                         brake_tripped = true;
                     }
                 }
             }
-            if brake_tripped || (batch_enq == 0 && batch_deq == 0) {
+            if brake_tripped || (batch_enq == 0 && batch_sent == 0) {
                 break;
             }
         }
@@ -723,6 +752,54 @@ impl L3UdpClient {
         }
 
         Ok(progressed)
+    }
+
+    fn stage_uplink_pkt<B: L3UdpBatchDriver>(
+        &mut self,
+        pkt: &[u8],
+        batch: &mut B,
+    ) -> Result<(bool, bool), VpnError> {
+        seal_wire_packet_into(
+            &self.keys.tx_key,
+            MSG_DATA,
+            0,
+            self.keys.session_id,
+            self.tx_counter,
+            pkt,
+            &mut self.tx_scratch,
+        )?;
+        self.tx_counter = self.tx_counter.saturating_add(1);
+        let mut brake_tripped = false;
+        let mut had_drop = false;
+        if !batch.push_send(&self.tx_scratch, self.server_sa) {
+            let (sent, drops) = batch.flush_sends(&self.socket);
+            if sent > 0 {
+                self.last_tx = Instant::now();
+                self.boundary_fsm.record_io_ok();
+                self.stats.tun_packets_tx = self.stats.tun_packets_tx.saturating_add(sent as u64);
+            }
+            if drops > 0 {
+                had_drop = true;
+                self.stats.udp_send_drops = self.stats.udp_send_drops.saturating_add(drops as u64);
+                if self.boundary_fsm.on_transient_io().brake_tripped {
+                    brake_tripped = true;
+                }
+            }
+            if !batch.push_send(&self.tx_scratch, self.server_sa) {
+                let (sent_one, tripped) = self.send_tx_scratch()?;
+                if sent_one {
+                    self.last_tx = Instant::now();
+                    self.stats.tun_packets_tx = self.stats.tun_packets_tx.saturating_add(1);
+                } else {
+                    had_drop = true;
+                    self.stats.udp_send_drops = self.stats.udp_send_drops.saturating_add(1);
+                }
+                if tripped {
+                    brake_tripped = true;
+                }
+            }
+        }
+        Ok((brake_tripped, had_drop))
     }
 
     /// Runs one non-blocking TUN drain + one timed UDP drain + keepalive check.

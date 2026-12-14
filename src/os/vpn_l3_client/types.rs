@@ -96,6 +96,8 @@ pub struct L3UdpClient {
     pub(super) tx_scratch: Vec<u8>,
     pub(super) rx_scratch: Vec<u8>,
     pub(super) qos_scratch: Vec<u8>,
+    pub(super) rx_gro_buf: Vec<u8>,
+    pub(super) rx_gro_ranges: Vec<(usize, usize)>,
     pub(super) uplink_pacer: L3FlowFairPacer,
     pub(super) fec_rx: L3ErasureFecReceiver,
     pub(super) fec_out: Vec<Vec<u8>>,

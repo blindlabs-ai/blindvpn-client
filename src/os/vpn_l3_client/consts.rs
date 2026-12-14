@@ -14,8 +14,11 @@ pub const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Default UDP socket poll timeout in the bidirectional TUN pump loop.
 pub const DEFAULT_IO_POLL_TIMEOUT: Duration = Duration::from_millis(5);
 
-pub(super) const MAX_TUN_DRAIN_PER_TICK: usize = 64;
-pub(super) const MAX_UDP_DRAIN_PER_TICK: usize = 256;
+pub(super) const MAX_TUN_DRAIN_PER_TICK: usize = 1024;
+pub(super) const MAX_UDP_DRAIN_PER_TICK: usize = 1024;
+pub(super) const CLIENT_UPLINK_MAX_QUEUED_BYTES: usize = 2 * 1024 * 1024;
+pub(super) const CLIENT_UPLINK_CODEL_TARGET_US: u64 = 25_000;
+pub(super) const CLIENT_UPLINK_CODEL_INTERVAL_US: u64 = 100_000;
 pub(super) const WIRE_OVERHEAD_RESERVE: usize = WIRE_HEADER_LEN + 128;
 pub(super) const ROAM_REBIND_COOLDOWN: Duration = Duration::from_secs(2);
 pub(super) const ROAM_RX_SILENCE_THRESHOLD: Duration = Duration::from_secs(12);

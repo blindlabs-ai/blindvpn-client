@@ -152,6 +152,21 @@ pub trait L3PacketIo: Send {
     fn write_packet(&mut self, pkt: &[u8]) -> std::io::Result<usize>;
     fn iface_name(&self) -> &str;
 
+    /// Writes a batch of decrypted L3 IP packets stored in a flat buffer + `(start, end)` ranges.
+    /// Linux TUN overrides this with `IFF_VNET_HDR` GRO TCP coalescing (`1` `writev` per super-packet).
+    fn write_packets_batch(
+        &mut self,
+        buf: &[u8],
+        ranges: &[(usize, usize)],
+    ) -> std::io::Result<usize> {
+        let mut wrote = 0usize;
+        for &(s, e) in ranges {
+            self.write_packet(&buf[s..e])?;
+            wrote += 1;
+        }
+        Ok(wrote)
+    }
+
     /// Optionally parks the calling thread in an OS event wait (`poll`) until
     /// either this TUN handle or `udp_sock` becomes readable (up to `max_wait`).
     /// Returns `true` if the OS wait ran, or `false` to fall back to timed sleep.
