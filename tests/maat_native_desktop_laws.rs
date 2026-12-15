@@ -120,6 +120,9 @@ fn maat_native_idle_cpu_zero_spurious_redraws_and_bg_cache() {
     assert_eq!(fb_bg_a.pixels.len(), 500 * 760);
 
     // Idle & disconnected over 150 ms must produce 0 spurious repaints
+    // (unfocus text input so the intentional 500 ms caret blink does not race slow CI VMs)
+    app.handle_event(NativeEvent::MouseDown { x: 2, y: 2 });
+    app.render(&mut fb);
     let mut idle_redraws = 0usize;
     for _ in 0..10 {
         std::thread::sleep(Duration::from_millis(15));
@@ -131,7 +134,7 @@ fn maat_native_idle_cpu_zero_spurious_redraws_and_bg_cache() {
 
     // Counterfactual: active user input triggers redraw immediately
     let mut active_redraws = 0usize;
-    app.handle_event(NativeEvent::Char('a'));
+    app.handle_event(NativeEvent::PointerMove { x: 120, y: 120 });
     if app.tick() {
         active_redraws += 1;
     }

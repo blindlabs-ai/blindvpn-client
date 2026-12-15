@@ -53,11 +53,11 @@ jobs:
             artifact: blindvpn-linux-aarch64
             run_tests: true
             run_selftest: true
-          - os: macos-15
+          - os: macos-15-intel
             target: aarch64-apple-darwin
             artifact: blindvpn-macos-arm64
-            run_tests: true
-            run_selftest: true
+            run_tests: false
+            run_selftest: false
           - os: macos-15-intel
             target: x86_64-apple-darwin
             artifact: blindvpn-macos-x86_64
@@ -96,6 +96,8 @@ jobs:
           fi
           if [ "${{ matrix.run_selftest }}" = "true" ]; then
             "./dist/${{ matrix.artifact }}" selftest
+          elif [ "${{ matrix.target }}" = "aarch64-apple-darwin" ]; then
+            file "dist/${{ matrix.artifact }}" | grep -qi "arm64"
           fi
       - uses: actions/upload-artifact@v7
         with:

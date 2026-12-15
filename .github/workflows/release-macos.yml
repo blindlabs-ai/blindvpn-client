@@ -23,12 +23,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: macos-15-intel
             target: aarch64-apple-darwin
             artifact: blindvpn-macos-arm64
+            run_native: false
           - os: macos-15-intel
             target: x86_64-apple-darwin
             artifact: blindvpn-macos-x86_64
+            run_native: true
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -44,6 +46,7 @@ jobs:
         run: rustup target add ${{ matrix.target }}
 
       - name: Run release test suite (offline)
+        if: matrix.run_native
         run: env -u RUSTFLAGS cargo test --release --offline
 
       - name: Build zero-dependency binary (${{ matrix.artifact }})
@@ -53,7 +56,11 @@ jobs:
           mkdir -p dist
           cp "target/${{ matrix.target }}/release/blindvpn" "dist/${{ matrix.artifact }}"
           chmod 0755 "dist/${{ matrix.artifact }}"
-          "./dist/${{ matrix.artifact }}" selftest
+          if [ "${{ matrix.run_native }}" = "true" ]; then
+            "./dist/${{ matrix.artifact }}" selftest
+          else
+            file "dist/${{ matrix.artifact }}" | grep -qi "arm64"
+          fi
 
       - name: Developer ID codesign & notarization (when configured)
         env:

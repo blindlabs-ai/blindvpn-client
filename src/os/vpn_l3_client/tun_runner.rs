@@ -4,7 +4,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::vpn_l3_proto::{KillSwitchMode, DEFAULT_TUN_IFACE};
+use crate::vpn_l3_proto::KillSwitchMode;
+#[cfg(target_os = "linux")]
+use crate::vpn_l3_proto::DEFAULT_TUN_IFACE;
 use crate::VpnError;
 
 use super::consts::L3_READY_SENTINEL;
