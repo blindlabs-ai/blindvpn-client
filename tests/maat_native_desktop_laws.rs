@@ -337,7 +337,7 @@ fn dns_turbo_expanded_real_world_blocklist_and_zero_false_positives() {
         );
     }
 
-    let must_allow: [&[u8]; 37] = [
+    let must_allow: [&[u8]; 38] = [
         b"t.co",
         b"bit.ly",
         b"youtu.be",
@@ -368,6 +368,7 @@ fn dns_turbo_expanded_real_world_blocklist_and_zero_false_positives() {
         b"googlevideo.com",
         b"github.com",
         b"api.github.com",
+        b"blindvpn.io",
         b"blindvpn.lol",
         b"blindlabs.ai",
         b"wikipedia.org",

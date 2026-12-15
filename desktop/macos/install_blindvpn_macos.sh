@@ -29,7 +29,8 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-PRIMARY_URL="${BLINDVPN_DOWNLOAD_BASE:-https://blindvpn.lol/downloads}"
+PRIMARY_URL="${BLINDVPN_DOWNLOAD_BASE:-https://blindvpn.io/downloads}"
+SECONDARY_URL="https://blindvpn.lol/downloads"
 FALLBACK_URL="https://github.com/blindlabs-ai/blindvpn-client/releases/latest/download"
 APP_DIR="/Applications/BlindVPN.app"
 PRIV_BIN="/usr/local/bin/blindvpn"
@@ -137,7 +138,10 @@ try_download_verified() {
 
 if [ "$FROM_SOURCE" -eq 0 ]; then
   if ! try_download_verified "$PRIMARY_URL"; then
-    if [ "$PRIMARY_URL" != "$FALLBACK_URL" ]; then
+    if [ "$PRIMARY_URL" != "$SECONDARY_URL" ]; then
+      try_download_verified "$SECONDARY_URL" || true
+    fi
+    if [ -z "$VERIFIED_BIN" ] && [ "$PRIMARY_URL" != "$FALLBACK_URL" ]; then
       try_download_verified "$FALLBACK_URL" || true
     fi
   fi

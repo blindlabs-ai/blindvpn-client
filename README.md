@@ -1,33 +1,34 @@
 <p align="center">
-  <a href="https://blindvpn.lol/">
-    <img src="docs/banner.svg" alt="BlindVPN Client -- Privacy that makes your internet better" width="100%">
+  <a href="https://blindvpn.io/">
+    <img src="docs/banner.svg" alt="BlindVPN Client -- A blindlabs.ai product -- Privacy that makes your internet better" width="100%">
   </a>
 </p>
 
 <p align="center">
-  <strong>Standalone, zero-dependency, post-quantum Layer-3 VPN client in Rust.</strong><br>
-  <a href="https://blindvpn.lol/">Website &amp; Downloads</a> &middot;
+  <strong>A <a href="https://blindlabs.ai/">blindlabs.ai</a> product.</strong> Standalone, zero-dependency Layer-3 VPN client in pure Rust.<br>
+  <a href="https://blindvpn.io/">Website &amp; Downloads</a> &middot;
   <a href="https://github.com/blindlabs-ai/blindvpn-client/releases/latest">GitHub Releases &amp; Android APK</a> &middot;
-  <a href="https://blindvpn.lol/downloads/SHA256SUMS">Verified SHA256SUMS</a> &middot;
-  <a href="#seamless-install-zero-dependencies">Install</a> &middot;
-  <a href="#build-from-source">Build From Source</a> &middot;
-  <a href="#security-architecture">Security</a>
+  <a href="https://blindvpn.io/downloads/SHA256SUMS">Verified SHA256SUMS</a> &middot;
+  <a href="https://blindvpn.io/guides/">Guides</a> &middot;
+  <a href="https://blindvpn.io/earn">Earn 30%</a> &middot;
+  <a href="https://blindvpn.io/support">Support</a>
 </p>
 
 ---
 
 ## Privacy That Makes Your Internet Better
 
-Other VPNs add layers between you and the web -- heavy `185 MB` Electron apps, congested queues, and slow userspace hops. **BlindVPN removes them:**
+Privacy should not slow you down, show you ads, or lock you into an auto-renewing bill.
 
-- **Smooth calls & games under load:** Interactive traffic skips ahead of bulk transfers instead of stalling behind downloads (`4.5x` lower lag under load).
-- **Zero speed tax:** Safe Linux `IFF_VNET_HDR` TUN GSO/GRO offload, `64`-slot `recvmmsg`/`sendmmsg` batching, zero-copy uncontended uplink fast path, high-BDP pacing (`2 MiB` / `25 ms`), and automatic reconnect on laptop sleep/wake.
-- **No ads or trackers:** Blocked at the network edge (`10.66.0.1` OISD DNS) across every browser and app with zero browser extensions.
-- **Invisible footprint:** Single `< 4 MB` native binary (`~6 MB` RAM, `0%` idle CPU) with **zero external Rust crates** (`[dependencies]` is empty).
+- **No ads. No data caps. No auto-renew:** Ads and trackers are blocked at the network edge (`10.66.0.1` OISD DNS) across every browser and app with zero browser extensions, zero monthly data limits, and zero surprise rebills.
+- **Quiet native app (`5.8 MB` RAM, `0.0%` idle CPU in lab baseline):** A single `< 4 MB` native binary with **zero external Rust crates** (`[dependencies]` is empty) replacing bloated `185 MB` Electron browser shells.
+- **Smoother calls and games under load:** Interactive traffic skips ahead of bulk downloads (`162 ms` loaded Wi-Fi vs `732 ms` bufferbloat in lab testing), backed by safe Linux `IFF_VNET_HDR` TUN GSO/GRO offload, `64`-slot `recvmmsg`/`sendmmsg` batching, and automatic reconnect after laptop sleep/wake.
+- **Honest pricing & 30-day 1-click refund:** `$12/yr` card (`$1/mo`) or `$9/yr` crypto (`$0.75/mo`) across **5 concurrent slots** (Linux, Windows, macOS, Android; iOS in App Store review). Try it on your own Wi-Fi for 30 days -- if you do not love it, click once for a full refund (cards and Lightning settle automatically; exchange-originated crypto refunds support custom same-chain wallets with your 16-digit Account Number).
+- **Honest speed promise:** No VPN can beat your ISP or physics -- actual speed depends on your ISP, Wi-Fi, and distance to the nearest of our **5 live global hubs** (New York, Chicago, Frankfurt, Sao Paulo, Singapore). Encrypted HTTPS traffic is never altered (`1.00x`).
 
 <p align="center">
-  <a href="https://blindvpn.lol/">
-    <img src="docs/website-preview.png" alt="BlindVPN Website Preview (https://blindvpn.lol/)" width="88%">
+  <a href="https://blindvpn.io/">
+    <img src="docs/website-preview.png" alt="BlindVPN Website Preview (https://blindvpn.io/)" width="88%">
   </a>
 </p>
 
@@ -35,7 +36,39 @@ Other VPNs add layers between you and the web -- heavy `185 MB` Electron apps, c
 
 ## Seamless Install (Zero Dependencies)
 
-Every installer verifies SHA-256 checksums fail-closed across redundant release mirrors (`blindvpn.lol` -> GitHub Releases), falls back automatically to a zero-dependency local `cargo build --release --offline` inside a cloned repo (`--from-source` / `-FromSource`), runs `blindvpn selftest`, configures daily SHA-256 auto-updates, and installs a **100% offline uninstaller**.
+Native installers are available on [blindvpn.io](https://blindvpn.io/#downloadsDrawer) (Authenticode-signed `BlindVPN-Setup-x86_64.exe` for Windows, universal `BlindVPN-macOS.dmg` for Apple Silicon & Intel, native Linux installers for `x86_64` & `ARM64`, and direct Android `.apk`).
+
+Every script installer verifies SHA-256 checksums fail-closed across redundant release mirrors (`blindvpn.io` -> `blindvpn.lol` -> GitHub Releases), supports zero-dependency local builds (`--from-source` / `-FromSource`), runs `blindvpn selftest`, configures daily SHA-256 auto-updates, and installs a **100% offline uninstaller**.
+
+### Windows 11/10 (`x86_64`)
+
+Download the Authenticode-signed native GUI installer **`BlindVPN-Setup-x86_64.exe`** from [blindvpn.io](https://blindvpn.io/#downloadsDrawer) (or [GitHub Releases](https://github.com/blindlabs-ai/blindvpn-client/releases/latest)), or install via built-in PowerShell:
+
+```powershell
+# Install (one-click UAC elevation for Wintun L3 TUN + 10.66.0.1 DNS + Start Menu & Add/Remove Programs)
+irm https://raw.githubusercontent.com/blindlabs-ai/blindvpn-client/main/desktop/windows/install_blindvpn_windows.ps1 | iex
+
+# Local zero-dependency source install
+.\desktop\windows\install_blindvpn_windows.ps1 -FromSource
+
+# Uninstall anytime (or via Windows Settings -> Installed Apps -> BlindVPN)
+.\desktop\windows\uninstall_blindvpn_windows.ps1
+```
+
+### macOS (Apple Silicon `arm64` & Intel `x86_64`, native `.app`)
+
+Download universal **`BlindVPN-macOS.dmg`** from [blindvpn.io](https://blindvpn.io/#downloadsDrawer), or install via Terminal:
+
+```sh
+# Install (pure POSIX /bin/sh; compatible with /bin/sh, bash 3.2, zsh)
+curl -fsSL https://raw.githubusercontent.com/blindlabs-ai/blindvpn-client/main/desktop/macos/install_blindvpn_macos.sh | sh
+
+# Local zero-dependency source install
+./desktop/macos/install_blindvpn_macos.sh --from-source
+
+# Uninstall anytime (100% offline)
+~/.local/bin/blindvpn-uninstall
+```
 
 ### Linux (`x86_64` & `aarch64`, static `musl` binary)
 
@@ -50,32 +83,6 @@ curl -fsSL https://raw.githubusercontent.com/blindlabs-ai/blindvpn-client/main/d
 ~/.local/bin/blindvpn-uninstall
 ```
 
-### macOS (Apple Silicon `arm64` & Intel `x86_64`, native `.app`)
-
-```sh
-# Install (pure POSIX /bin/sh; compatible with /bin/sh, bash 3.2, zsh)
-curl -fsSL https://raw.githubusercontent.com/blindlabs-ai/blindvpn-client/main/desktop/macos/install_blindvpn_macos.sh | sh
-
-# Local zero-dependency source install
-./desktop/macos/install_blindvpn_macos.sh --from-source
-
-# Uninstall anytime (100% offline)
-~/.local/bin/blindvpn-uninstall
-```
-
-### Windows 11/10 (`x86_64`, built-in PowerShell)
-
-```powershell
-# Install (one-click UAC elevation for Wintun L3 TUN + 10.66.0.1 DNS + Start Menu & Add/Remove Programs)
-irm https://raw.githubusercontent.com/blindlabs-ai/blindvpn-client/main/desktop/windows/install_blindvpn_windows.ps1 | iex
-
-# Local zero-dependency source install
-.\desktop\windows\install_blindvpn_windows.ps1 -FromSource
-
-# Uninstall anytime (or via Windows Settings -> Installed Apps -> BlindVPN)
-.\desktop\windows\uninstall_blindvpn_windows.ps1
-```
-
 ---
 
 ## Security Architecture
@@ -86,7 +93,7 @@ irm https://raw.githubusercontent.com/blindlabs-ai/blindvpn-client/main/desktop/
 
 - **`0` External Dependencies:** Every cryptographic primitive (RFC 8439 ChaCha20-Poly1305 with AVX2/NEON acceleration, RFC 7748 X25519, SHA-256, HKDF-SHA256, PQ-hybrid handshake), wire framing, replay protection, kill-switch policy, TUN GSO/GRO offload, and native desktop GUI is auditable in-tree Rust (`std` only).
 - **`#![forbid(unsafe_code)]` Core:** [src/lib.rs](src/lib.rs) enforces `#![forbid(unsafe_code)]` across the entire library crate. Minimal OS TUN/GUI FFI and SIMD intrinsics are isolated strictly inside [src/os/native_os/](src/os/native_os).
-- **Verified Self-Updates:** [src/ui/self_update.rs](src/ui/self_update.rs) checks SHA-256 digests against `https://blindvpn.lol/downloads/SHA256SUMS` (and GitHub Releases mirrors over strict HTTPS) before atomic replacement.
+- **Verified Self-Updates:** [src/ui/self_update.rs](src/ui/self_update.rs) checks SHA-256 digests against `https://blindvpn.io/downloads/SHA256SUMS` (and redundant mirrors over strict HTTPS) before atomic replacement.
 - **Honest Networking:** Encrypted HTTPS/QUIC payloads pass through untouched (`1.00x`).
 
 ---
@@ -125,10 +132,10 @@ sudo ./target/release/blindvpn l3-connect --pass bp1_...
 | `src/transport/` | `BVPN0001` L3 UDP tunnel (`L3PacketIo`), boundary FSM, DRR/CoDel flow pacer, erasure FEC, DNS turbo |
 | `src/os/vpn_l3_client/` | L3 client session (`direct_mode` + GRO batching), Linux/macOS/Windows route/DNS/qdisc runner |
 | `src/os/native_os/` | Safe Linux TUN GSO+GRO (`tun_gso_gro.rs`), `recvmmsg`/`sendmmsg` (`64`-slot), macOS `utun`, Windows `Wintun`, native GUI FFI |
-| `src/ui/` | Native frameless desktop GUI (`maat_native_ui`), canvas renderer, SHA-256 self-updater |
+| `src/ui/` | Native frameless desktop GUI, canvas renderer, SHA-256 self-updater |
 | `src/bin/blindvpn.rs` | Standalone client CLI (`desktop`, `l3-connect`, `connect`, `selftest`, `update`) |
 | `desktop/{linux,macos,windows}/` | Zero-dependency native installers, auto-updaters, and 100% offline uninstallers |
-| `.github/workflows/` | Zero-dependency offline CI, multi-platform static/native release builds, macOS signing/notarization |
+| `.github/workflows/` | Zero-dependency offline CI, multi-platform static/native release builds, Windows Azure Artifact Signing & macOS signing/notarization |
 
 ---
 
@@ -138,12 +145,12 @@ Licensed under the **GNU General Public License v3.0 only (`GPL-3.0-only`)**. Se
 
 ---
 
-## Live Guides, Benchmarks & Ecosystem
+## Links, Guides & Ecosystem
 
-- **Official Website & Downloads:** [https://blindvpn.lol/](https://blindvpn.lol/)
-- **Guides & Benchmarks Hub:** [https://blindvpn.lol/guides/](https://blindvpn.lol/guides/)
-  - Platforms: [Linux VPN](https://blindvpn.lol/guides/linux-vpn/) | [Android VPN](https://blindvpn.lol/guides/android-vpn/) | [Windows VPN](https://blindvpn.lol/guides/windows-vpn/) | [macOS VPN](https://blindvpn.lol/guides/macos-vpn/)
-  - Technical & Comparisons: [Post-Quantum VPN](https://blindvpn.lol/guides/post-quantum-vpn/) | [Gaming Low-Ping VPN](https://blindvpn.lol/guides/gaming-low-ping-vpn/) | [BlindVPN vs Mullvad](https://blindvpn.lol/guides/mullvad-alternative/) | [BlindVPN vs NordVPN & ProtonVPN](https://blindvpn.lol/guides/nordvpn-protonvpn-alternative/) | [Anonymous Crypto VPN](https://blindvpn.lol/guides/anonymous-crypto-vpn/) | [Prepaid $9/yr VPN](https://blindvpn.lol/guides/cheap-prepaid-vpn/)
-- **In-Browser WASM Verification Lab:** [https://blindvpn.lol/lab](https://blindvpn.lol/lab)
-- **30% Partner Portal:** [https://blindvpn.lol/earn](https://blindvpn.lol/earn)
-- **Built by Blind Labs:** [https://blindlabs.ai/](https://blindlabs.ai/) | [Drop-In Encrypted Engine](https://blindlabs.ai/dropin/) | [Managed Hosting](https://blindlabs.ai/host/)
+- **Official Website & Downloads:** [https://blindvpn.io/](https://blindvpn.io/)
+- **Guides & Comparisons:** [https://blindvpn.io/guides/](https://blindvpn.io/guides/)
+  - Platforms: [Linux VPN](https://blindvpn.io/guides/linux-vpn/) | [Android VPN](https://blindvpn.io/guides/android-vpn/) | [Windows VPN](https://blindvpn.io/guides/windows-vpn/) | [macOS VPN](https://blindvpn.io/guides/macos-vpn/)
+  - Comparisons & Deep Dives: [BlindVPN vs Mullvad](https://blindvpn.io/guides/mullvad-alternative/) | [BlindVPN vs NordVPN & ProtonVPN](https://blindvpn.io/guides/nordvpn-protonvpn-alternative/) | [Post-Quantum VPN](https://blindvpn.io/guides/post-quantum-vpn/) | [Gaming Low-Ping VPN](https://blindvpn.io/guides/gaming-low-ping-vpn/) | [Anonymous Crypto VPN](https://blindvpn.io/guides/anonymous-crypto-vpn/) | [Prepaid VPN](https://blindvpn.io/guides/cheap-prepaid-vpn/)
+- **Earn 30% / 10% / 5% Partner Portal:** [https://blindvpn.io/earn](https://blindvpn.io/earn)
+- **Support & 1-Click Refunds:** [https://blindvpn.io/support](https://blindvpn.io/support) | [Privacy & Refund Policy](https://blindvpn.io/privacy.html) | [Terms](https://blindvpn.io/terms.html)
+- **A blindlabs.ai Product:** [https://blindlabs.ai/](https://blindlabs.ai/)

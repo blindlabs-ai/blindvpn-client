@@ -28,7 +28,8 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-PRIMARY_URL="${BLINDVPN_DOWNLOAD_BASE:-https://blindvpn.lol/downloads}"
+PRIMARY_URL="${BLINDVPN_DOWNLOAD_BASE:-https://blindvpn.io/downloads}"
+SECONDARY_URL="https://blindvpn.lol/downloads"
 FALLBACK_URL="https://github.com/blindlabs-ai/blindvpn-client/releases/latest/download"
 BIN_DIR="${HOME}/.local/bin"
 APP_DIR="${HOME}/.local/share/applications"
@@ -139,7 +140,10 @@ try_download_verified() {
 
 if [ "$FROM_SOURCE" -eq 0 ]; then
   if ! try_download_verified "$PRIMARY_URL"; then
-    if [ "$PRIMARY_URL" != "$FALLBACK_URL" ]; then
+    if [ "$PRIMARY_URL" != "$SECONDARY_URL" ]; then
+      try_download_verified "$SECONDARY_URL" || true
+    fi
+    if [ -z "$VERIFIED_BIN" ] && [ "$PRIMARY_URL" != "$FALLBACK_URL" ]; then
       try_download_verified "$FALLBACK_URL" || true
     fi
   fi
@@ -308,7 +312,7 @@ cat <<EOF > "${APP_DIR}/blindvpn.desktop"
 Type=Application
 Name=BlindVPN
 GenericName=VPN Client
-Comment=Zero-dependency post-quantum L3 VPN Client
+Comment=Privacy that makes your internet better (A blindlabs.ai product)
 Exec=${BIN_DIR}/blindvpn desktop
 Icon=blindvpn
 StartupWMClass=BlindVPN

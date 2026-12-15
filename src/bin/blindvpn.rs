@@ -121,7 +121,7 @@ fn default_profile() -> TunnelProfile {
         interface_name: "bvpn0".to_string(),
         tunnel_ipv4: "10.66.0.2".to_string(),
         dns_ipv4: "10.66.0.1".to_string(),
-        entry_endpoint_ip: "blindvpn.lol".to_string(),
+        entry_endpoint_ip: "blindvpn.io".to_string(),
         entry_endpoint_port: 51820,
         exit_node_name: "US-East-Virginia".to_string(),
         mtu: 1420,

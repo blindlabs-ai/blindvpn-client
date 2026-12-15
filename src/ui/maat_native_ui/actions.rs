@@ -600,7 +600,12 @@ impl NativeCockpitApp {
             }
         } else if rect_contains(self.hits.buy_btn, x, y) {
             if !self.disable_tunnels_for_test {
-                open_os_url(&format!("{}/#checkout", self.api_base));
+                let pricing_url = if self.api_base.contains("blindlabs.ai") {
+                    "https://blindvpn.io/#pricingSection".to_owned()
+                } else {
+                    format!("{}/#pricingSection", self.api_base.trim_end_matches('/'))
+                };
+                open_os_url(&pricing_url);
             }
         } else if rect_contains(self.hits.sign_out, x, y) {
             self.stop_tunnels_nonblocking();

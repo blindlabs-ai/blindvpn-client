@@ -10,9 +10,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::live_relay::DEFAULT_LIVE_RELAY_WSS_URL;
 use crate::vpn_l3_proto::KillSwitchMode;
 
-pub const DEFAULT_API_BASE: &str = "https://blindlabs.ai";
-pub const DEFAULT_DESKTOP_API_BASE: &str = "https://blindlabs.ai";
-pub const DEFAULT_RELAY_WSS_URL: &str = "wss://blindlabs.ai/vpn/api/relay";
+pub const DEFAULT_API_BASE: &str = "https://blindvpn.io";
+pub const DEFAULT_DESKTOP_API_BASE: &str = "https://blindvpn.io";
+pub const DEFAULT_RELAY_WSS_URL: &str = "wss://blindvpn.io/vpn/api/relay";
 static CAP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 
@@ -307,10 +307,19 @@ pub fn ensure_linux_desktop_icon_at(home: &Path) {
             }
             updated.push_str("Icon=blindvpn\n");
         }
-        updated = updated.replace(
-            "Comment=2-Hop Privacy & Zero-rANS Speed Boost",
-            "Comment=Private 2-Hop VPN",
-        );
+        updated = updated
+            .replace(
+                "Comment=2-Hop Privacy & Zero-rANS Speed Boost",
+                "Comment=Privacy that makes your internet better (A blindlabs.ai product)",
+            )
+            .replace(
+                "Comment=Zero-dependency post-quantum L3 VPN Client",
+                "Comment=Privacy that makes your internet better (A blindlabs.ai product)",
+            )
+            .replace(
+                "Comment=Private 2-Hop VPN",
+                "Comment=Privacy that makes your internet better (A blindlabs.ai product)",
+            );
         if updated != text {
             let _ = std::fs::write(&desktop_path, updated.as_bytes());
         }

@@ -792,14 +792,14 @@ impl NativeCockpitApp {
             }
         }
 
-        // Footer: Maat Native meta + explicit Quit button (strictly disjoint from account_card)
+        // Footer: blindlabs.ai brand + platform + explicit Quit button (strictly disjoint from account_card)
         let footer_bar = (inner_x, foot_y, inner_w, 32);
         self.layout_rects.push(LayoutRect {
             name: "footer_bar",
             group: "root",
             rect: footer_bar,
         });
-        let meta = format!("Maat Native  |  {}/{}", std::env::consts::OS, std::env::consts::ARCH);
+        let meta = format!("A blindlabs.ai product  |  {}/{}", std::env::consts::OS, std::env::consts::ARCH);
         fb.draw_text(
             inner_x + 2,
             vcenter(foot_y, 32, 11.5),
