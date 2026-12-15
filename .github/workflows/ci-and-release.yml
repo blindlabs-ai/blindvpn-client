@@ -96,13 +96,7 @@ jobs:
           if [ "${{ runner.os }}" = "Windows" ]; then
             cp "target/${{ matrix.target }}/release/blindvpn.exe" "dist/${{ matrix.artifact }}"
             cp "target/${{ matrix.target }}/release/blindvpn-installer.exe" "dist/BlindVPN-Setup-x86_64.exe"
-            python3 -c 'import struct, sys
-for p in sys.argv[1:]:
-    b=open(p,"rb").read(4096)
-    pe=struct.unpack_from("<I",b,0x3C)[0]
-    s=struct.unpack_from("<H",b,pe+24+68)[0]
-    print(p, "PE_SUBSYSTEM=", s)
-    assert s == 2, f"{p}: expected WINDOWS_GUI (2), got {s}"' "dist/${{ matrix.artifact }}" "dist/BlindVPN-Setup-x86_64.exe"
+            python3 -c 'import struct, sys; [print(p, "PE_SUBSYSTEM=", s) or (s == 2 or sys.exit(f"{p}: expected WINDOWS_GUI (2), got {s}")) for p in sys.argv[1:] for b in [open(p,"rb").read(4096)] for pe in [struct.unpack_from("<I",b,0x3C)[0]] for s in [struct.unpack_from("<H",b,pe+24+68)[0]]]' "dist/${{ matrix.artifact }}" "dist/BlindVPN-Setup-x86_64.exe"
           else
             cp "target/${{ matrix.target }}/release/blindvpn" "dist/${{ matrix.artifact }}"
             chmod 0755 "dist/${{ matrix.artifact }}"
