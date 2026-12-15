@@ -23,15 +23,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-15
             target: aarch64-apple-darwin
             artifact: blindvpn-macos-arm64
-          - os: macos-13
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             artifact: blindvpn-macos-x86_64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Verify zero external dependencies
         run: |
@@ -105,7 +105,7 @@ jobs:
           security delete-keychain "${RUNNER_TEMP}/blindvpn-signing.keychain-db" >/dev/null 2>&1 || true
           rm -f "${RUNNER_TEMP}/dev-id.p12" "${RUNNER_TEMP}/notary-key.p8" "${RUNNER_TEMP}/${{ matrix.artifact }}.zip"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
           path: |
@@ -116,7 +116,7 @@ jobs:
     needs: build-macos
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -124,7 +124,7 @@ jobs:
         run: |
           cat dist/SHA256SUMS.macos.* > dist/SHA256SUMS.macos
           cat dist/SHA256SUMS.macos
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: SHA256SUMS.macos
           path: dist/SHA256SUMS.macos

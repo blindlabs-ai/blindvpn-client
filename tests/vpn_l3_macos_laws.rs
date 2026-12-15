@@ -793,10 +793,10 @@ fn macos_scutil_dns_setup_teardown_and_release_workflow_counterfactuals() {
     let yml = include_str!("../.github/workflows/release-macos.yml");
     assert!(yml.is_ascii(), "release-macos.yml must be pure 7-bit ASCII");
     for required in [
-        "macos-14",
+        "macos-15",
         "aarch64-apple-darwin",
         "blindvpn-macos-arm64",
-        "macos-13",
+        "macos-15-intel",
         "x86_64-apple-darwin",
         "blindvpn-macos-x86_64",
         "SHA256SUMS.macos",

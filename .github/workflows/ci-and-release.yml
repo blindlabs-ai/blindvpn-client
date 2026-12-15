@@ -16,7 +16,7 @@ jobs:
     name: Zero External Crates & Script Syntax Gate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Enforce 0 external crates in Cargo.lock
         run: |
           if grep -q '"source =' Cargo.lock; then
@@ -53,12 +53,12 @@ jobs:
             artifact: blindvpn-linux-aarch64
             run_tests: true
             run_selftest: true
-          - os: macos-14
+          - os: macos-15
             target: aarch64-apple-darwin
             artifact: blindvpn-macos-arm64
             run_tests: true
             run_selftest: true
-          - os: macos-13
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             artifact: blindvpn-macos-x86_64
             run_tests: true
@@ -70,7 +70,7 @@ jobs:
             run_selftest: true
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Rust target
         shell: bash
         run: rustup target add ${{ matrix.target }}
@@ -97,7 +97,7 @@ jobs:
           if [ "${{ matrix.run_selftest }}" = "true" ]; then
             "./dist/${{ matrix.artifact }}" selftest
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
           path: dist/${{ matrix.artifact }}
@@ -108,8 +108,8 @@ jobs:
     needs: build-and-test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: release_assets
           merge-multiple: true
