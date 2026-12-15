@@ -184,7 +184,9 @@ fn curl_binary() -> &'static str {
 
 fn fetch_text_curl(url: &str, timeout_secs: &str) -> Result<String, String> {
     let proto = validate_url_proto(url).map_err(str::to_owned)?;
-    let out = Command::new(curl_binary())
+    let mut cmd = Command::new(curl_binary());
+    crate::hide_windows_console(&mut cmd);
+    let out = cmd
         .args([
             "-sS",
             "-L",
@@ -223,7 +225,9 @@ fn download_file_curl(url: &str, dest: &Path, timeout_secs: &str) -> Result<&'st
     let dest_str = dest
         .to_str()
         .ok_or_else(|| "non_utf8_target_path".to_owned())?;
-    let out = Command::new(curl_binary())
+    let mut cmd = Command::new(curl_binary());
+    crate::hide_windows_console(&mut cmd);
+    let out = cmd
         .args([
             "-sS",
             "-L",
@@ -392,7 +396,9 @@ pub fn apply_verified_update_to_path(
     }
 
     if run_selftest {
-        let status = Command::new(&tmp_path)
+        let mut st_cmd = Command::new(&tmp_path);
+        crate::hide_windows_console(&mut st_cmd);
+        let status = st_cmd
             .arg("selftest")
             .stdin(Stdio::null())
             .stdout(Stdio::null())

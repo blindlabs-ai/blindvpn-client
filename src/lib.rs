@@ -213,3 +213,32 @@ fn hex_nibble(b: u8) -> Result<u8, VpnError> {
         _ => Err(VpnError::InvalidInput),
     }
 }
+
+/// Suppress console window flashes for background helper subprocesses on Windows.
+pub fn hide_windows_console(cmd: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cmd;
+    }
+}
+
+/// Detach a spawned Windows GUI process from any parent console / terminal group.
+pub fn detach_windows_gui_process(cmd: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cmd;
+    }
+}

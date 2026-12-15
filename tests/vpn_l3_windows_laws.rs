@@ -1045,4 +1045,33 @@ fn windows_dns_metric_smhnr_and_self_elevation_counterfactuals() {
     ] {
         assert!(ps1.contains(required), "install_blindvpn_windows.ps1 missing {required}");
     }
+    assert!(
+        !ps1.contains("-WindowStyle Minimized"),
+        "Windows GUI binary must launch normally without -WindowStyle Minimized"
+    );
+}
+
+#[test]
+fn windows_gui_subsystem_and_zero_console_flash_laws() {
+    let bin_src = include_str!("../src/bin/blindvpn.rs");
+    assert!(
+        bin_src.contains(r#"#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]"#),
+        "blindvpn.rs must declare windows_subsystem = \"windows\" so Windows never attaches a mandatory terminal"
+    );
+    assert!(
+        bin_src.contains("AttachConsole"),
+        "blindvpn.rs must attach parent console only for explicit CLI subcommands"
+    );
+    for (name, src) in [
+        ("client_support.rs", include_str!("../src/ui/client_support.rs")),
+        ("self_update.rs", include_str!("../src/ui/self_update.rs")),
+        ("vpn_l3_windows.rs", include_str!("../src/os/vpn_l3_windows.rs")),
+        ("sys_proxy.rs", include_str!("../src/os/vpn_l3_client/sys_proxy.rs")),
+        ("actions.rs", include_str!("../src/ui/maat_native_ui/actions.rs")),
+    ] {
+        assert!(
+            src.contains("hide_windows_console"),
+            "{name} must apply hide_windows_console (CREATE_NO_WINDOW) to Windows helper subprocesses"
+        );
+    }
 }

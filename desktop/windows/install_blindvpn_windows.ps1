@@ -92,7 +92,8 @@ if ((-not $IsAdmin) -and (-not $NoElevate) -and (-not $NonInteractive) -and [Env
   }
 }
 
-$PrimaryUrl = if ($env:BLINDVPN_DOWNLOAD_BASE) { $env:BLINDVPN_DOWNLOAD_BASE.TrimEnd("/") } else { "https://blindvpn.lol/downloads" }
+$PrimaryUrl = if ($env:BLINDVPN_DOWNLOAD_BASE) { $env:BLINDVPN_DOWNLOAD_BASE.TrimEnd("/") } else { "https://blindvpn.io/downloads" }
+$SecondaryUrl = "https://blindvpn.lol/downloads"
 $FallbackUrl = "https://github.com/blindlabs-ai/blindvpn-client/releases/latest/download"
 $InstallDir = if ($IsAdmin) { Join-Path $env:ProgramFiles "BlindVPN" } else { Join-Path $env:LOCALAPPDATA "BlindVPN" }
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
@@ -164,6 +165,7 @@ $InstalledExe = $false
 
 if (-not $FromSource) {
   $Mirrors = @($PrimaryUrl)
+  if ($PrimaryUrl -ne $SecondaryUrl) { $Mirrors += $SecondaryUrl }
   if ($PrimaryUrl -ne $FallbackUrl) { $Mirrors += $FallbackUrl }
   foreach ($Mirror in $Mirrors) {
     try {
@@ -261,7 +263,7 @@ try {
       $Lnk.TargetPath = $ExePath
       $Lnk.Arguments = "desktop"
       $Lnk.WorkingDirectory = $InstallDir
-      $Lnk.WindowStyle = 7
+      $Lnk.WindowStyle = 1
       $Lnk.Description = "BlindVPN Client"
       if ((Test-Path $IconPath) -and ((Get-Item $IconPath).Length -gt 0)) {
         $Lnk.IconLocation = "$IconPath,0"
@@ -300,5 +302,5 @@ if ($WintunStaged -and $IsAdmin) {
 }
 
 if (-not $NonInteractive) {
-  Start-Process -FilePath $ExePath -ArgumentList "desktop" -WindowStyle Minimized
+  Start-Process -FilePath $ExePath -ArgumentList "desktop"
 }

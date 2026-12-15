@@ -40,6 +40,7 @@ pub fn open_os_url(url: &str) {
     #[cfg(target_os = "windows")]
     let cmd = {
         let mut c = Command::new("cmd");
+        crate::hide_windows_console(&mut c);
         c.args(["/C", "start", "", url]);
         c
     };
@@ -114,7 +115,9 @@ impl NativeCockpitApp {
             };
             match apply_verified_update_to_path(&dl, &exe, art, None, true) {
                 Ok(res) if res.updated => {
-                    let _ = Command::new(&exe)
+                    let mut relaunch = Command::new(&exe);
+                    crate::detach_windows_gui_process(&mut relaunch);
+                    let _ = relaunch
                         .arg("desktop")
                         .stdin(Stdio::null())
                         .stdout(Stdio::null())

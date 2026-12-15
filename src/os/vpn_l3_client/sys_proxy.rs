@@ -28,7 +28,9 @@ fn trigger_wininet_refresh_hook() {
 
 #[cfg(target_os = "windows")]
 fn disable_windows_proxy_registry() {
-    let _ = Command::new("reg.exe")
+    let mut cmd = Command::new("reg.exe");
+    crate::hide_windows_console(&mut cmd);
+    let _ = cmd
         .args([
             "add",
             WINDOWS_INET_KEY,
@@ -122,7 +124,9 @@ pub fn clear_stale_system_proxy() {
     }
     #[cfg(target_os = "windows")]
     {
-        if let Ok(out) = Command::new("reg.exe")
+        let mut q_cmd = Command::new("reg.exe");
+        crate::hide_windows_console(&mut q_cmd);
+        if let Ok(out) = q_cmd
             .args(["query", WINDOWS_INET_KEY, "/v", "ProxyServer"])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
@@ -183,7 +187,9 @@ impl SystemProxyGuard {
         #[cfg(target_os = "windows")]
         {
             let proxy_val = format!("socks={}:{}", sa.ip(), sa.port());
-            let ok1 = Command::new("reg.exe")
+            let mut c1 = Command::new("reg.exe");
+            crate::hide_windows_console(&mut c1);
+            let ok1 = c1
                 .args([
                     "add",
                     WINDOWS_INET_KEY,
@@ -200,8 +206,10 @@ impl SystemProxyGuard {
                 .stderr(Stdio::null())
                 .status()
                 .is_ok_and(|s| s.success());
-            let ok_override = ok1
-                && Command::new("reg.exe")
+            let ok_override = ok1 && {
+                let mut c_ov = Command::new("reg.exe");
+                crate::hide_windows_console(&mut c_ov);
+                c_ov
                     .args([
                         "add",
                         WINDOWS_INET_KEY,
@@ -217,9 +225,12 @@ impl SystemProxyGuard {
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
                     .status()
-                    .is_ok_and(|s| s.success());
+                    .is_ok_and(|s| s.success())
+            };
             if ok1 && ok_override {
-                let ok2 = Command::new("reg.exe")
+                let mut c2 = Command::new("reg.exe");
+                crate::hide_windows_console(&mut c2);
+                let ok2 = c2
                     .args([
                         "add",
                         WINDOWS_INET_KEY,

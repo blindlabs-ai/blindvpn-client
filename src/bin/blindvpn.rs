@@ -1,3 +1,4 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 #![cfg_attr(not(any(target_os = "windows", target_os = "macos", target_os = "linux")), forbid(unsafe_code))]
 
 //! BlindVPN (`BVPN0001`) native CLI, L3 UDP TUN client/server, & local SOCKS5/WSS daemon.
@@ -1036,6 +1037,18 @@ fn launch_maat_native_desktop() -> Result<(), String> {
 
 
 
+#[cfg(target_os = "windows")]
+fn attach_parent_console_for_cli() {
+    const ATTACH_PARENT_PROCESS: u32 = 0xFFFF_FFFF;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn AttachConsole(dw_process_id: u32) -> i32;
+    }
+    unsafe {
+        let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
@@ -1043,6 +1056,10 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => { eprintln!("blindvpn error: {e}"); ExitCode::FAILURE }
         };
+    }
+    #[cfg(target_os = "windows")]
+    if args[1] != "desktop" {
+        attach_parent_console_for_cli();
     }
     let res = match args[1].as_str() {
         "selftest" => cmd_selftest(),

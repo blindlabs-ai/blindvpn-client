@@ -105,6 +105,7 @@ fn proxy_gateway_request(
     let full_url = format!("{base}{api_path}");
     let proto = resolve_curl_proto(&full_url).map_err(|_| "invalid_api_base")?;
     let mut cmd = Command::new(curl_binary());
+    crate::hide_windows_console(&mut cmd);
     cmd.args(["-sS", "--max-time", timeout_s, "--proto", proto]);
     if let Some(payload) = post_payload {
         cmd.args([

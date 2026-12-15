@@ -915,7 +915,9 @@ impl Drop for WindowsTunRouteGuard {
 
 #[cfg(target_os = "windows")]
 fn run_windows_cmd(program: &str, args: &[String]) -> Result<(), VpnError> {
-    let out = Command::new(program)
+    let mut cmd = Command::new(program);
+    crate::hide_windows_console(&mut cmd);
+    let out = cmd
         .args(args)
         .stdin(Stdio::null())
         .output()
@@ -938,7 +940,9 @@ fn run_windows_cmd(program: &str, args: &[String]) -> Result<(), VpnError> {
 
 #[cfg(target_os = "windows")]
 fn discover_windows_default_gw() -> Option<String> {
-    let out = Command::new("route")
+    let mut cmd = Command::new("route");
+    crate::hide_windows_console(&mut cmd);
+    let out = cmd
         .args(["PRINT", "0.0.0.0"])
         .stdin(Stdio::null())
         .output()

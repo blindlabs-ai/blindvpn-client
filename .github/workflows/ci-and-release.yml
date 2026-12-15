@@ -90,6 +90,7 @@ jobs:
           mkdir -p dist
           if [ "${{ runner.os }}" = "Windows" ]; then
             cp "target/${{ matrix.target }}/release/blindvpn.exe" "dist/${{ matrix.artifact }}"
+            python3 -c 'import struct, sys; b=open(sys.argv[1],"rb").read(4096); pe=struct.unpack_from("<I",b,0x3C)[0]; s=struct.unpack_from("<H",b,pe+24+68)[0]; print("PE_SUBSYSTEM=", s); assert s == 2, f"Expected WINDOWS_GUI (2), got {s}"' "dist/${{ matrix.artifact }}"
           else
             cp "target/${{ matrix.target }}/release/blindvpn" "dist/${{ matrix.artifact }}"
             chmod 0755 "dist/${{ matrix.artifact }}"
