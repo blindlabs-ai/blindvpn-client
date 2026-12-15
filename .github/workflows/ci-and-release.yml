@@ -166,7 +166,7 @@ for p in sys.argv[1:]:
           cp desktop/windows/install_blindvpn_windows.ps1 release_assets/
           cp desktop/windows/uninstall_blindvpn_windows.ps1 release_assets/
           cp desktop/assets/blindvpn.svg release_assets/ 2>/dev/null || true
-          (cd release_assets && sha256sum blindvpn-* install_* uninstall_* > SHA256SUMS)
+          (cd release_assets && sha256sum BlindVPN-Setup-* blindvpn-* install_* uninstall_* > SHA256SUMS)
           cat release_assets/SHA256SUMS
       - name: Upload assets to GitHub Release
         env:
