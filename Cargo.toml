@@ -15,6 +15,10 @@ path = "src/lib.rs"
 name = "blindvpn"
 path = "src/bin/blindvpn.rs"
 
+[[bin]]
+name = "blindvpn-installer"
+path = "src/bin/blindvpn_installer.rs"
+
 [dependencies]
 
 [profile.release]

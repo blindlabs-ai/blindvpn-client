@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write
 
 jobs:
   zero-dep-gate:
@@ -83,14 +84,25 @@ jobs:
         run: cargo test --release --offline
       - name: Build zero-dependency binary
         shell: bash
-        run: cargo build --release --offline --target ${{ matrix.target }} --bin blindvpn
+        run: |
+          cargo build --release --offline --target ${{ matrix.target }} --bin blindvpn
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            cargo build --release --offline --target ${{ matrix.target }} --bin blindvpn-installer
+          fi
       - name: Stage artifact and run selftest
         shell: bash
         run: |
           mkdir -p dist
           if [ "${{ runner.os }}" = "Windows" ]; then
             cp "target/${{ matrix.target }}/release/blindvpn.exe" "dist/${{ matrix.artifact }}"
-            python3 -c 'import struct, sys; b=open(sys.argv[1],"rb").read(4096); pe=struct.unpack_from("<I",b,0x3C)[0]; s=struct.unpack_from("<H",b,pe+24+68)[0]; print("PE_SUBSYSTEM=", s); assert s == 2, f"Expected WINDOWS_GUI (2), got {s}"' "dist/${{ matrix.artifact }}"
+            cp "target/${{ matrix.target }}/release/blindvpn-installer.exe" "dist/BlindVPN-Setup-x86_64.exe"
+            python3 -c 'import struct, sys
+for p in sys.argv[1:]:
+    b=open(p,"rb").read(4096)
+    pe=struct.unpack_from("<I",b,0x3C)[0]
+    s=struct.unpack_from("<H",b,pe+24+68)[0]
+    print(p, "PE_SUBSYSTEM=", s)
+    assert s == 2, f"{p}: expected WINDOWS_GUI (2), got {s}"' "dist/${{ matrix.artifact }}" "dist/BlindVPN-Setup-x86_64.exe"
           else
             cp "target/${{ matrix.target }}/release/blindvpn" "dist/${{ matrix.artifact }}"
             chmod 0755 "dist/${{ matrix.artifact }}"
@@ -100,10 +112,39 @@ jobs:
           elif [ "${{ matrix.target }}" = "aarch64-apple-darwin" ]; then
             file "dist/${{ matrix.artifact }}" | grep -qi "arm64"
           fi
+      - name: Azure login (OIDC) for Windows Artifact Signing
+        if: runner.os == 'Windows' && github.event_name != 'pull_request' && vars.AZURE_SIGNING_PROFILE != ''
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Authenticode-sign Windows binaries with Azure Artifact Signing
+        if: runner.os == 'Windows' && github.event_name != 'pull_request' && vars.AZURE_SIGNING_PROFILE != ''
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}/dist
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Verify Windows Authenticode signatures and timestamps
+        if: runner.os == 'Windows' && github.event_name != 'pull_request' && vars.AZURE_SIGNING_PROFILE != ''
+        shell: pwsh
+        run: |
+          foreach ($f in @("dist\blindvpn-windows-x86_64.exe", "dist\BlindVPN-Setup-x86_64.exe")) {
+            $sig = Get-AuthenticodeSignature -FilePath $f
+            Write-Host "$f => Status=$($sig.Status) Subject=$($sig.SignerCertificate.Subject) TSA=$($sig.TimeStamperCertificate.Subject)"
+            if ($sig.Status -ne "Valid") { throw "Authenticode signature invalid for $f ($($sig.Status): $($sig.StatusMessage))" }
+            if (-not $sig.TimeStamperCertificate) { throw "Missing RFC 3161 timestamp on $f" }
+          }
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
-          path: dist/${{ matrix.artifact }}
+          path: dist/*
 
   publish-release:
     name: Publish SHA-256 Verified GitHub Release
