@@ -9,6 +9,9 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static UPDATE_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 use crate::sha256_hkdf::{ct_eq_32, sha256};
 use crate::{hex_decode, hex_encode};
@@ -49,6 +52,15 @@ pub fn platform_artifact_name_for(os: &str, arch: &str) -> Option<&'static str> 
     }
 }
 
+const ALLOWED_UPDATE_HTTPS_HOSTS: &[&str] = &[
+    "blindvpn.io",
+    "www.blindvpn.io",
+    "blindvpn.lol",
+    "www.blindvpn.lol",
+    "blindlabs.ai",
+    "api.blindlabs.ai",
+];
+
 fn validate_url_proto(url: &str) -> Result<&'static str, &'static str> {
     if url.is_empty()
         || url.bytes().any(|b| b <= 0x20 || b >= 0x7f)
@@ -64,11 +76,20 @@ fn validate_url_proto(url: &str) -> Result<&'static str, &'static str> {
         if authority.is_empty() || authority.starts_with('.') {
             return Err("invalid_download_origin");
         }
-        if let Some((host, port)) = authority.split_once(':') {
-            if host.is_empty() || port.is_empty() || port.parse::<u16>().ok().is_none_or(|p| p == 0)
-            {
-                return Err("invalid_download_origin");
+        let host = match authority.split_once(':') {
+            Some((h, port)) => {
+                if h.is_empty() || port != "443" {
+                    return Err("invalid_download_origin");
+                }
+                h
             }
+            None => authority,
+        };
+        let pinned = ALLOWED_UPDATE_HTTPS_HOSTS
+            .iter()
+            .any(|allowed| host.eq_ignore_ascii_case(allowed));
+        if !pinned {
+            return Err("invalid_download_origin");
         }
         Ok("=https")
     } else if let Some(rest) = url.strip_prefix("http://127.0.0.1:") {
@@ -83,6 +104,140 @@ fn validate_url_proto(url: &str) -> Result<&'static str, &'static str> {
     } else {
         Err("invalid_download_origin")
     }
+}
+
+/// Returns `true` iff `url` matches a pinned BlindVPN update origin
+/// (`https://blindvpn.lol`, `https://blindlabs.ai`, or explicit loopback test port).
+pub fn is_allowed_update_origin(url: &str) -> bool {
+    validate_url_proto(url.trim().trim_end_matches('/')).is_ok()
+}
+
+/// Returns `true` when `path` resides inside a macOS `.app/Contents/MacOS/` bundle.
+/// In-place single-Mach-O replacement would invalidate `Contents/_CodeSignature/CodeResources`
+/// and must be rejected in favor of a full signed/notarized `.dmg`/`.app` update.
+pub fn is_inside_macos_app_bundle(path: &Path) -> bool {
+    let parts: Vec<String> = path
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    if parts.len() < 3 {
+        return false;
+    }
+    for i in 0..=parts.len() - 3 {
+        let app_seg = &parts[i];
+        let is_app = app_seg.len() > 4
+            && app_seg[app_seg.len() - 4..].eq_ignore_ascii_case(".app");
+        if is_app
+            && parts[i + 1].eq_ignore_ascii_case("Contents")
+            && parts[i + 2].eq_ignore_ascii_case("MacOS")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Extracts `TeamIdentifier=<TEAM_ID>` from `codesign -dv --verbose=4` stderr output.
+pub fn parse_codesign_team_id(output: &str) -> Option<String> {
+    for raw_line in output.lines() {
+        let line = raw_line.trim();
+        if let Some(rest) = line.strip_prefix("TeamIdentifier=") {
+            let tid = rest.trim();
+            if !tid.is_empty()
+                && !tid.eq_ignore_ascii_case("not set")
+                && tid.len() <= 32
+                && tid.bytes().all(|b| b.is_ascii_alphanumeric())
+            {
+                return Some(tid.to_owned());
+            }
+        }
+    }
+    None
+}
+
+/// Validates a parsed `codesign -dv` Team ID against an optional pinned Apple Team ID.
+pub fn verify_codesign_team_id(
+    codesign_output: &str,
+    expected_team_id: Option<&str>,
+) -> Result<(), String> {
+    let Some(expected) = expected_team_id.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(());
+    };
+    let actual = parse_codesign_team_id(codesign_output)
+        .ok_or_else(|| "macos_codesign_missing_team_id".to_owned())?;
+    if actual != expected {
+        return Err("macos_codesign_team_id_mismatch".to_owned());
+    }
+    Ok(())
+}
+
+struct StageDirGuard {
+    dir: PathBuf,
+}
+
+impl StageDirGuard {
+    fn create_private() -> Result<Self, String> {
+        let tmp_seq = UPDATE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "blindvpn-upd-{}-{tmp_seq}",
+            std::process::id()
+        ));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            let mut b = fs::DirBuilder::new();
+            b.mode(0o700);
+            b.create(&dir)
+                .map_err(|e| format!("stage_dir_create_failed: {e}"))?;
+        }
+        #[cfg(not(unix))]
+        {
+            fs::create_dir(&dir).map_err(|e| format!("stage_dir_create_failed: {e}"))?;
+        }
+        Ok(Self { dir })
+    }
+}
+
+impl Drop for StageDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn verify_macos_codesign_before_exec(path: &Path, proto: &str) -> Result<(), String> {
+    let pinned_team = std::env::var("BLINDVPN_APPLE_TEAM_ID")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    if proto != "=https" && pinned_team.is_none() {
+        return Ok(());
+    }
+    let verify_st = Command::new("/usr/bin/codesign")
+        .args(["--verify", "--strict", "--verbose=2"])
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| format!("macos_codesign_spawn_failed: {e}"))?;
+    if !verify_st.success() {
+        return Err("macos_codesign_verify_failed".to_owned());
+    }
+    if let Some(ref team) = pinned_team {
+        let dv_out = Command::new("/usr/bin/codesign")
+            .args(["-dv", "--verbose=4"])
+            .arg(path)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("macos_codesign_inspect_failed: {e}"))?;
+        if !dv_out.status.success() {
+            return Err("macos_codesign_inspect_failed".to_owned());
+        }
+        let stderr = String::from_utf8_lossy(&dv_out.stderr);
+        verify_codesign_team_id(&stderr, Some(team))?;
+    }
+    Ok(())
 }
 
 pub fn downloads_base_from_api_base(api_base: &str) -> Result<String, &'static str> {
@@ -175,23 +330,35 @@ fn ct_eq_hex(a: &str, b: &str) -> bool {
 }
 
 fn curl_binary() -> &'static str {
-    if Path::new("/usr/bin/curl").exists() {
-        "/usr/bin/curl"
-    } else {
-        "curl"
+    #[cfg(windows)]
+    {
+        if Path::new(r"C:\Windows\System32\curl.exe").exists() {
+            r"C:\Windows\System32\curl.exe"
+        } else {
+            "curl.exe"
+        }
     }
+    #[cfg(not(windows))]
+    {
+        if Path::new("/usr/bin/curl").exists() {
+            "/usr/bin/curl"
+        } else {
+            "curl"
+        }
+    }
+}
+
+fn configure_hidden_command(cmd: &mut Command) {
+    crate::hide_windows_console(cmd);
 }
 
 fn fetch_text_curl(url: &str, timeout_secs: &str) -> Result<String, String> {
     let proto = validate_url_proto(url).map_err(str::to_owned)?;
     let mut cmd = Command::new(curl_binary());
-    crate::hide_windows_console(&mut cmd);
+    configure_hidden_command(&mut cmd);
     let out = cmd
         .args([
             "-sS",
-            "-L",
-            "--max-redirs",
-            "5",
             "--max-time",
             timeout_secs,
             "--proto",
@@ -226,13 +393,10 @@ fn download_file_curl(url: &str, dest: &Path, timeout_secs: &str) -> Result<&'st
         .to_str()
         .ok_or_else(|| "non_utf8_target_path".to_owned())?;
     let mut cmd = Command::new(curl_binary());
-    crate::hide_windows_console(&mut cmd);
+    configure_hidden_command(&mut cmd);
     let out = cmd
         .args([
             "-sS",
-            "-L",
-            "--max-redirs",
-            "5",
             "--max-time",
             timeout_secs,
             "--proto",
@@ -254,7 +418,13 @@ fn download_file_curl(url: &str, dest: &Path, timeout_secs: &str) -> Result<&'st
         })?;
     if !out.status.success() {
         let _ = fs::remove_file(dest);
-        return Err("download_failed".to_owned());
+        let code = out.status.code().unwrap_or(-1);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let detail = stderr.lines().next().unwrap_or("").trim();
+        if detail.is_empty() {
+            return Err(format!("download_failed(curl_exit_{code})"));
+        }
+        return Err(format!("download_failed(curl_exit_{code}): {detail}"));
     }
     let code = String::from_utf8_lossy(&out.stdout)
         .trim()
@@ -326,6 +496,9 @@ pub fn apply_verified_update_to_path(
     expected_sha256: Option<&str>,
     run_selftest: bool,
 ) -> Result<UpdateApplyResult, String> {
+    if is_inside_macos_app_bundle(target_exe) {
+        return Err("macos_app_bundle_requires_notarized_dmg_update".to_owned());
+    }
     let base = downloads_base.trim().trim_end_matches('/');
     validate_url_proto(base).map_err(str::to_owned)?;
     if !is_safe_artifact_name(artifact) {
@@ -354,8 +527,8 @@ pub fn apply_verified_update_to_path(
         }
     }
 
-    let tmp_path = sibling_with_suffix(target_exe, ".update.tmp");
-    let _ = fs::remove_file(&tmp_path);
+    let stage_guard = StageDirGuard::create_private()?;
+    let tmp_path = stage_guard.dir.join(format!("{artifact}.tmp"));
 
     let bin_url = format!("{base}/{artifact}");
     let proto = download_file_curl(&bin_url, &tmp_path, "60")?;
@@ -365,56 +538,69 @@ pub fn apply_verified_update_to_path(
         MIN_UPDATE_BINARY_BYTES_TEST
     };
 
-    let dl_meta = fs::metadata(&tmp_path).map_err(|e| {
-        let _ = fs::remove_file(&tmp_path);
-        format!("tmp_metadata_failed: {e}")
-    })?;
+    let dl_meta = fs::metadata(&tmp_path).map_err(|e| format!("tmp_metadata_failed: {e}"))?;
     if !dl_meta.is_file()
         || dl_meta.len() < min_bytes
         || dl_meta.len() > MAX_UPDATE_BINARY_BYTES
     {
-        let _ = fs::remove_file(&tmp_path);
         return Err("invalid_download_size".to_owned());
     }
 
-    let got_bytes = sha256_file_bytes(&tmp_path).map_err(|e| {
-        let _ = fs::remove_file(&tmp_path);
-        e
-    })?;
+    let got_bytes = sha256_file_bytes(&tmp_path)?;
     if !ct_eq_32(&got_bytes, &expected_bytes) {
-        let _ = fs::remove_file(&tmp_path);
         return Err("sha256_mismatch".to_owned());
     }
 
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if let Err(e) = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o755)) {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(format!("chmod_failed: {e}"));
-        }
+        fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("chmod_failed: {e}"))?;
     }
 
+    #[cfg(target_os = "macos")]
+    verify_macos_codesign_before_exec(&tmp_path, proto)?;
+
     if run_selftest {
-        let mut st_cmd = Command::new(&tmp_path);
-        crate::hide_windows_console(&mut st_cmd);
-        let status = st_cmd
+        let mut cmd = Command::new(&tmp_path);
+        configure_hidden_command(&mut cmd);
+        let status = cmd
             .arg("selftest")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
         if !matches!(status, Ok(st) if st.success()) {
-            let _ = fs::remove_file(&tmp_path);
             return Err("selftest_failed".to_owned());
         }
     }
 
     #[cfg(unix)]
     {
-        if let Err(e) = fs::rename(&tmp_path, target_exe) {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(format!("rename_failed: {e}"));
+        if let Err(rename_err) = fs::rename(&tmp_path, target_exe) {
+            let sibling_tmp = sibling_with_suffix(target_exe, ".update.tmp");
+            let copy_ok = fs::copy(&tmp_path, &sibling_tmp)
+                .and_then(|_| {
+                    use std::os::unix::fs::PermissionsExt;
+                    fs::set_permissions(&sibling_tmp, fs::Permissions::from_mode(0o755))?;
+                    fs::rename(&sibling_tmp, target_exe)
+                });
+            match copy_ok {
+                Ok(()) => {
+                    let _ = fs::remove_file(&tmp_path);
+                }
+                Err(copy_err) => {
+                    let _ = fs::remove_file(&sibling_tmp);
+                    let elevated_ok = copy_err.kind() == std::io::ErrorKind::PermissionDenied
+                        && elevate_unix_install(&tmp_path, target_exe);
+                    let _ = fs::remove_file(&tmp_path);
+                    if !elevated_ok {
+                        return Err(format!(
+                            "install_failed: rename={rename_err}; copy={copy_err}"
+                        ));
+                    }
+                }
+            }
         }
     }
 
@@ -428,10 +614,13 @@ pub fn apply_verified_update_to_path(
                 return Err(format!("backup_rename_failed: {e}"));
             }
         }
-        if let Err(e) = fs::rename(&tmp_path, target_exe) {
-            let _ = fs::rename(&old_path, target_exe);
+        if fs::rename(&tmp_path, target_exe).is_err() {
+            if let Err(e) = fs::copy(&tmp_path, target_exe) {
+                let _ = fs::rename(&old_path, target_exe);
+                let _ = fs::remove_file(&tmp_path);
+                return Err(format!("rename_failed: {e}"));
+            }
             let _ = fs::remove_file(&tmp_path);
-            return Err(format!("rename_failed: {e}"));
         }
     }
 
@@ -451,36 +640,99 @@ pub fn cleanup_stale_old_binary() {
     }
 }
 
+#[cfg(unix)]
+fn elevate_unix_install(src: &Path, dst: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let (Some(s), Some(d)) = (src.to_str(), dst.to_str()) else {
+            return false;
+        };
+        let esc = |p: &str| p.replace('\'', "'\\''");
+        let shell_cmd = format!("/usr/bin/install -m 0755 '{}' '{}'", esc(s), esc(d));
+        let script = format!(
+            "do shell script \"{}\" with administrator privileges",
+            shell_cmd.replace('\\', "\\\\").replace('"', "\\\"")
+        );
+        matches!(
+            Command::new("/usr/bin/osascript")
+                .args(["-e", &script])
+                .stdin(Stdio::null())
+                .status(),
+            Ok(st) if st.success()
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Path::new("/usr/bin/pkexec").exists()
+            && matches!(
+                Command::new("/usr/bin/pkexec")
+                    .args(["/usr/bin/install", "-m", "0755"])
+                    .arg(src)
+                    .arg(dst)
+                    .stdin(Stdio::null())
+                    .status(),
+                Ok(st) if st.success()
+            )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn platform_artifact_maps_all_five_desktop_targets_and_rejects_unknown() {
-        assert_eq!(
-            platform_artifact_name_for("linux", "x86_64"),
-            Some("blindvpn-linux-x86_64")
+    fn self_update_pins_origins_seals_macos_app_bundle_and_uses_0700_stage_dir() {
+        assert!(is_allowed_update_origin("https://blindvpn.lol"));
+        assert!(is_allowed_update_origin("https://blindvpn.lol/downloads"));
+        assert!(is_allowed_update_origin("https://blindlabs.ai/vpn/downloads"));
+        assert!(is_allowed_update_origin("http://127.0.0.1:8099/downloads"));
+        for bad in [
+            "https://evil.example.com/downloads",
+            "https://blindvpn.lol.evil.com/downloads",
+            "https://blindvpn.lol:8443/downloads",
+            "http://blindvpn.lol/downloads",
+            "file:///tmp/evil",
+        ] {
+            assert!(!is_allowed_update_origin(bad), "must reject {bad}");
+            assert_ne!(is_allowed_update_origin("https://blindvpn.lol"), is_allowed_update_origin(bad));
+        }
+
+        let app_bin = Path::new("/Applications/BlindVPN.app/Contents/MacOS/BlindVPN");
+        let cli_bin = Path::new("/Library/Application Support/BlindVPN/bin/blindvpn");
+        assert!(is_inside_macos_app_bundle(app_bin));
+        assert!(!is_inside_macos_app_bundle(cli_bin));
+        assert_ne!(is_inside_macos_app_bundle(app_bin), is_inside_macos_app_bundle(cli_bin));
+
+        let blocked = apply_verified_update_to_path(
+            "https://blindvpn.lol/downloads",
+            app_bin,
+            "blindvpn-macos-arm64",
+            None,
+            true,
         );
         assert_eq!(
-            platform_artifact_name_for("linux", "aarch64"),
-            Some("blindvpn-linux-aarch64")
+            blocked.unwrap_err(),
+            "macos_app_bundle_requires_notarized_dmg_update"
         );
-        assert_eq!(
-            platform_artifact_name_for("windows", "x86_64"),
-            Some("blindvpn-windows-x86_64.exe")
-        );
-        assert_eq!(
-            platform_artifact_name_for("macos", "aarch64"),
-            Some("blindvpn-macos-arm64")
-        );
-        assert_eq!(
-            platform_artifact_name_for("macos", "x86_64"),
-            Some("blindvpn-macos-x86_64")
-        );
-        assert_eq!(platform_artifact_name_for("freebsd", "x86_64"), None);
+
+        let guard = StageDirGuard::create_private().expect("private stage dir");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&guard.dir).expect("meta").permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700);
+        }
+        let staged_dir = guard.dir.clone();
+        drop(guard);
+        assert!(!staged_dir.exists());
+
+        let cs_out = "Executable=/tmp/blindvpn\nIdentifier=ai.blindlabs.blindvpn\nTeamIdentifier=ABC123XYZ9\n";
+        assert_eq!(parse_codesign_team_id(cs_out).as_deref(), Some("ABC123XYZ9"));
+        assert!(verify_codesign_team_id(cs_out, Some("ABC123XYZ9")).is_ok());
+        assert!(verify_codesign_team_id(cs_out, Some("WRONGTID00")).is_err());
         assert_ne!(
-            platform_artifact_name_for("macos", "aarch64"),
-            platform_artifact_name_for("macos", "x86_64")
+            verify_codesign_team_id(cs_out, Some("ABC123XYZ9")).is_ok(),
+            verify_codesign_team_id(cs_out, Some("WRONGTID00")).is_ok()
         );
     }
 }

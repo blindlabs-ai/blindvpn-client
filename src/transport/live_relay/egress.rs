@@ -168,14 +168,14 @@ fn is_ops_internal_host(host: &str) -> bool {
         .any(|h| clean.eq_ignore_ascii_case(h))
 }
 
-/// Returns `true` iff `(host, port)` names an explicitly configured internal virtual host.
+/// Returns `true` iff `(host, port)` names an internal BlindOps virtual host on port 80 or 8100.
 pub fn is_ops_internal_target(host: &str, port: u16) -> bool {
     (port == 80 || port == 8100) && is_ops_internal_host(host)
 }
 
 /// SSRF-hardened egress target validator with optional fail-closed internal ops routing.
 ///
-/// Only explicitly configured internal virtual hosts on port `80` or `8100` may map to
+/// Only `(ops.blind.internal | ops.blind.localhost)` on port `80` or `8100` may map to
 /// `ops_target` (which must itself be loopback). Any other port on those hosts or any
 /// direct loopback/private/link-local target remains strictly blocked when `allow_loopback == false`.
 pub fn validate_egress_target_with_ops(
@@ -279,7 +279,7 @@ pub fn serve_ws_relay_session_with_prefix(
 }
 
 /// Builds a signed `v1.<order_id>.<unix_ts>.<hmac_sha256_hex>` header value
-/// authenticating a verified operator session on loopback.
+/// authenticating the verified BlindVPN operator session to BlindOps on loopback.
 pub fn build_ops_vpn_attest_value(order_id: &str, key: &[u8], unix_ts: u64) -> String {
     let msg = format!("v1:{order_id}:{unix_ts}");
     let mac = hex_encode(&hmac_sha256(key, msg.as_bytes()));
@@ -287,7 +287,7 @@ pub fn build_ops_vpn_attest_value(order_id: &str, key: &[u8], unix_ts: u64) -> S
 }
 
 /// Strips any client-supplied attestation, loopback-key, proxy, or keep-alive headers
-/// from an HTTP/1.x request destined for an internal loopback target, then injects a freshly
+/// from an HTTP/1.x request destined for internal BlindOps, then injects a freshly
 /// signed `X-BlindVPN-Attest` header and `Connection: close`.
 ///
 /// Returns `None` if the `\r\n\r\n` header boundary has not arrived yet.

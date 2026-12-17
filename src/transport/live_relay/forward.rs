@@ -1,6 +1,5 @@
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -8,6 +7,7 @@ use std::time::Duration;
 use crate::VpnError;
 
 use super::consts::{RELAY_BUF_SIZE, WS_OP_BINARY, WS_OP_CLOSE, WS_OP_CONT, WS_OP_PING, WS_OP_PONG};
+use super::pq_tls13::connect_pq_tls13;
 use super::ws_frame::{
     base64_encode, compute_ws_accept, encode_connect_frame, map_io, next_ws_mask, next_ws_nonce_16,
     parse_http_header, read_ws_frame_from_stream, write_ws_binary_frame, write_ws_frame,
@@ -77,46 +77,16 @@ struct RelayTransport {
     reader: Box<dyn Read + Send>,
     writer: Box<dyn Write + Send>,
     tcp_shutdown: Option<TcpStream>,
-    openssl_child: Option<Arc<Mutex<Child>>>,
 }
 
 impl RelayTransport {
     fn connect(ep: &RelayEndpoint) -> Result<Self, VpnError> {
         if ep.tls {
-            let connect_arg = if ep.host.contains(':') {
-                format!("[{}]:{}", ep.host, ep.port)
-            } else {
-                format!("{}:{}", ep.host, ep.port)
-            };
-            let mut child = Command::new("openssl")
-                .args([
-                    "s_client",
-                    "-quiet",
-                    "-nocommands",
-                    "-verify_return_error",
-                    "-servername",
-                    &ep.host,
-                    "-connect",
-                    &connect_arg,
-                ])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(map_io)?;
-            let stdin = child
-                .stdin
-                .take()
-                .ok_or_else(|| VpnError::IoError("openssl_stdin_unavailable".to_owned()))?;
-            let stdout = child
-                .stdout
-                .take()
-                .ok_or_else(|| VpnError::IoError("openssl_stdout_unavailable".to_owned()))?;
+            let (reader, writer, shutdown, _group) = connect_pq_tls13(&ep.host, ep.port)?;
             Ok(Self {
-                reader: Box::new(stdout),
-                writer: Box::new(stdin),
-                tcp_shutdown: None,
-                openssl_child: Some(Arc::new(Mutex::new(child))),
+                reader: Box::new(reader),
+                writer: Box::new(writer),
+                tcp_shutdown: Some(shutdown),
             })
         } else {
             let addrs: Vec<SocketAddr> = (ep.host.as_str(), ep.port)
@@ -136,21 +106,7 @@ impl RelayTransport {
                 reader: Box::new(stream),
                 writer: Box::new(writer_stream),
                 tcp_shutdown: Some(shutdown_stream),
-                openssl_child: None,
             })
-        }
-    }
-}
-
-struct ChildReaper(Option<Arc<Mutex<Child>>>);
-
-impl Drop for ChildReaper {
-    fn drop(&mut self) {
-        if let Some(child_arc) = self.0.take() {
-            if let Ok(mut child) = child_arc.lock() {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
         }
     }
 }
@@ -191,7 +147,6 @@ pub(super) struct OpenedWssTunnel {
     reader: Box<dyn Read + Send>,
     writer: Box<dyn Write + Send>,
     tcp_shutdown: Option<TcpStream>,
-    openssl_child: Option<Arc<Mutex<Child>>>,
 }
 
 pub(super) fn open_wss_relay_tunnel(
@@ -210,9 +165,7 @@ pub(super) fn open_wss_relay_tunnel(
         mut reader,
         mut writer,
         tcp_shutdown,
-        openssl_child,
     } = transport;
-    let mut reaper = ChildReaper(openssl_child);
 
     let ws_key = base64_encode(&next_ws_nonce_16());
     let expected_accept = compute_ws_accept(&ws_key);
@@ -272,7 +225,6 @@ pub(super) fn open_wss_relay_tunnel(
         reader,
         writer,
         tcp_shutdown,
-        openssl_child: reaper.0.take(),
     })
 }
 
@@ -281,9 +233,7 @@ pub(super) fn pump_tcp_and_ws(cli: TcpStream, tunnel: OpenedWssTunnel) -> Result
         mut reader,
         writer,
         tcp_shutdown,
-        openssl_child,
     } = tunnel;
-    let reaper = ChildReaper(openssl_child);
     let _ = cli.set_read_timeout(None);
 
     let mut cli_w = cli.try_clone().map_err(map_io)?;
@@ -361,12 +311,11 @@ pub(super) fn pump_tcp_and_ws(cli: TcpStream, tunnel: OpenedWssTunnel) -> Result
         let _ = s.shutdown(Shutdown::Both);
     }
     let _ = cli_r.shutdown(Shutdown::Both);
-    drop(reaper);
     Ok(())
 }
 
 fn handle_tcp_wss_forward_client(
-    cli: TcpStream,
+    mut cli: TcpStream,
     endpoint: &RelayEndpoint,
     blindpass: &str,
     target_host: &str,
@@ -379,8 +328,21 @@ fn handle_tcp_wss_forward_client(
     let tunnel = match open_wss_relay_tunnel(endpoint, blindpass, target_host, target_port) {
         Ok(t) => t,
         Err(err) => {
+            let vpn_err = err.into_vpn_error();
+            if target_host == "ops.blind.internal" {
+                let body = format!(
+                    "BlindOps relay tunnel failed ({vpn_err:?}). Check VPN connection and retry.\n"
+                );
+                let resp = format!(
+                    "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = cli.write_all(resp.as_bytes());
+                let _ = cli.flush();
+            }
             let _ = cli.shutdown(Shutdown::Both);
-            return Err(err.into_vpn_error());
+            return Err(vpn_err);
         }
     };
     pump_tcp_and_ws(cli, tunnel)

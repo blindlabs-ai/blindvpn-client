@@ -1,18 +1,23 @@
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Instant;
 
+use crate::udp_batch::csprng_fill;
 use crate::client_support::{
-    desktop_settings_file_path, read_desktop_kill_switch_setting, resolve_api_base,
-    resolve_relay_wss_url, write_desktop_kill_switch_setting,
+    desktop_settings_file_path, extract_json_bool, extract_json_str, extract_json_u64, json_escape,
+    read_desktop_kill_switch_setting, resolve_api_base, resolve_relay_wss_url, OPS_LOCAL_HOSTNAME,
 };
 use crate::maat_native_canvas::rect_contains;
 use crate::self_update::cleanup_stale_old_binary;
+use crate::sha256_hkdf::sha256;
 use crate::state_atom::{
-    StateAtom64, StateAtomEngine, OP_ACCEPT_DISCLOSURE, OP_CONNECT, TUN_CONNECTING, TUN_PROTECTED,
+    StateAtom64, StateAtomEngine, FLAG_DISCLOSURE_ACCEPTED, OP_ACCEPT_DISCLOSURE, OP_CONNECT,
+    TUN_CONNECTING, TUN_PROTECTED,
 };
 use crate::vpn_l3_client::{clear_stale_system_proxy, L3TunProcessHandle, SystemProxyGuard};
 use crate::vpn_l3_proto::KillSwitchMode;
@@ -73,6 +78,7 @@ pub(super) enum BgReply {
     UpdateAvailable(bool),
     SignedIn {
         blindpass: Option<String>,
+        account_number: Option<String>,
         account_masked: String,
         days_remaining: u64,
         ops_vpn: bool,
@@ -90,6 +96,11 @@ pub(super) enum BgReply {
     },
     UpdateApplied {
         restarting: bool,
+        notice: String,
+        is_err: bool,
+    },
+    ExternalUrlReady {
+        url: String,
         notice: String,
         is_err: bool,
     },
@@ -111,7 +122,13 @@ pub(super) struct HitRects {
     pub(super) buy_btn: (i32, i32, i32, i32),
     pub(super) sign_out: (i32, i32, i32, i32),
     pub(super) update_btn: (i32, i32, i32, i32),
+    pub(super) support_btn: (i32, i32, i32, i32),
+    pub(super) updates_btn: (i32, i32, i32, i32),
+    pub(super) refer_btn: (i32, i32, i32, i32),
     pub(super) quit_btn: (i32, i32, i32, i32),
+    pub(super) disclosure_sheet: (i32, i32, i32, i32),
+    pub(super) disclosure_accept: (i32, i32, i32, i32),
+    pub(super) disclosure_decline: (i32, i32, i32, i32),
 }
 
 /// Inputs for one background tunnel bring-up (owned, `Send`).
@@ -121,6 +138,7 @@ pub(super) struct TunnelParams {
     pub(super) udp_endpoint: Option<String>,
     pub(super) socks_addr: String,
     pub(super) kill_switch_mode: KillSwitchMode,
+    pub(super) ops_vpn: bool,
 }
 
 /// Every resource owned by one live tunnel session, movable across threads.
@@ -172,10 +190,12 @@ pub struct NativeCockpitApp {
     pub(super) zones: Vec<NativeZone>,
     pub(super) zone_idx: usize,
     pub(super) location_picker_open: bool,
+    pub(super) disclosure_modal_open: bool,
     pub(super) layout_rects: Vec<LayoutRect>,
     pub kill_switch_mode: KillSwitchMode,
     pub(super) settings_path: Option<PathBuf>,
     pub(super) blindpass: Option<String>,
+    pub(super) account_number: Option<String>,
     pub(super) account_masked: String,
     pub(super) account_active: bool,
     pub(super) days_remaining: u64,
@@ -186,6 +206,8 @@ pub struct NativeCockpitApp {
     pub(super) status_notice: String,
     pub(super) status_is_err: bool,
     pub(super) update_available: bool,
+    pub(super) boot_network: bool,
+    pub(super) last_update_check: Instant,
     pub(super) busy_signin: bool,
     pub(super) pending_poll_token: Option<String>,
     pub(super) last_email_poll: Instant,
@@ -215,6 +237,8 @@ pub struct NativeCockpitApp {
     pub(super) ops_stop: Option<Arc<AtomicBool>>,
     pub(super) ops_threads: Vec<JoinHandle<()>>,
     pub(super) disable_tunnels_for_test: bool,
+    pub(super) last_opened_url: Option<String>,
+    pub(super) opened_urls: Vec<String>,
     pub(super) test_async_connect_delay_ms: Option<u64>,
     pub(super) connect_rx: Option<Receiver<TunnelBundle>>,
     pub(super) teardown_thread: Option<JoinHandle<()>>,
@@ -230,9 +254,15 @@ impl NativeCockpitApp {
     pub fn new(api_base: Option<String>, relay_wss: Option<String>, boot_network: bool) -> Self {
         cleanup_stale_old_binary();
         let (bg_tx, bg_rx) = mpsc::channel();
-        let mut engine = StateAtomEngine::new([0x42u8; 32]);
-        let consent = engine.sign_action(1, OP_ACCEPT_DISCLOSURE, 1, 1);
-        let _ = engine.submit_action(&consent);
+        let mut cap_key = [0u8; 32];
+        if csprng_fill(&mut cap_key).is_err() {
+            let t_ns = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(1);
+            cap_key = sha256(&t_ns.to_le_bytes());
+        }
+        let engine = StateAtomEngine::new(cap_key);
         let api = api_base
             .map(|s| s.trim().trim_end_matches('/').to_owned())
             .filter(|s| !s.is_empty())
@@ -258,31 +288,39 @@ impl NativeCockpitApp {
             .as_deref()
             .map(read_desktop_kill_switch_setting)
             .unwrap_or(KillSwitchMode::Off);
-        let app = Self {
+        let persisted_disclosure = settings_path
+            .as_deref()
+            .map(Self::read_persisted_disclosure_setting)
+            .unwrap_or(false);
+        let mut app = Self {
             width: u32::from(DEFAULT_NATIVE_W),
             height: u32::from(DEFAULT_NATIVE_H),
             engine,
-            next_action_seq: 2,
+            next_action_seq: 1,
             api_base: api,
             relay_wss_default: relay,
             socks_addr: "127.0.0.1:1080".to_owned(),
             zones: vec![default_zone],
             zone_idx: 0,
             location_picker_open: false,
+            disclosure_modal_open: false,
             layout_rects: Vec::new(),
             kill_switch_mode,
             settings_path,
             blindpass: None,
+            account_number: None,
             account_masked: String::new(),
             account_active: false,
             days_remaining: 0,
             ops_vpn: false,
-            ops_url: String::new(),
+            ops_url: format!("http://{OPS_LOCAL_HOSTNAME}:18100/"),
             input_text: String::new(),
             input_focused: true,
             status_notice: "Zero-Chromium native client ready.".to_owned(),
             status_is_err: false,
             update_available: false,
+            boot_network,
+            last_update_check: Instant::now(),
             busy_signin: false,
             pending_poll_token: None,
             last_email_poll: Instant::now(),
@@ -314,12 +352,18 @@ impl NativeCockpitApp {
             connect_rx: None,
             teardown_thread: None,
             test_async_connect_delay_ms: None,
+            last_opened_url: None,
+            opened_urls: Vec::new(),
             disable_tunnels_for_test: std::env::var("BLINDVPN_DESKTOP_NO_TUNNEL")
                 .ok()
                 .as_deref()
                 == Some("1"),
         };
+        if persisted_disclosure {
+            let _ = app.accept_disclosure();
+        }
         if boot_network {
+            app.load_persisted_account_session();
             clear_stale_system_proxy();
             app.spawn_fetch_zones();
             app.spawn_check_update();
@@ -327,8 +371,83 @@ impl NativeCockpitApp {
         app
     }
 
+    fn read_persisted_disclosure_setting(path: &Path) -> bool {
+        let Ok(raw) = std::fs::read_to_string(path) else {
+            return false;
+        };
+        let trimmed = raw.trim();
+        if !trimmed.starts_with('{') || !trimmed.ends_with('}') {
+            return false;
+        }
+        extract_json_bool(trimmed, "disclosure_accepted").unwrap_or(false)
+    }
+
+    pub(super) fn persist_desktop_settings(&self) {
+        let Some(ref path) = self.settings_path else {
+            return;
+        };
+        let Some(parent) = path.parent() else {
+            return;
+        };
+        if std::fs::create_dir_all(parent).is_err() {
+            return;
+        }
+        static SETTINGS_SEQ: AtomicU64 = AtomicU64::new(0);
+        let seq = SETTINGS_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = parent.join(format!(".settings.{}.{}.tmp", std::process::id(), seq));
+        let body = format!(
+            "{{\"kill_switch\":\"{}\",\"disclosure_accepted\":{}}}\n",
+            self.kill_switch_mode.as_str(),
+            self.is_disclosure_accepted()
+        );
+        let mut opts = OpenOptions::new();
+        opts.create(true).write(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let Ok(mut f) = opts.open(&tmp_path) else {
+            return;
+        };
+        if f.write_all(body.as_bytes()).is_err() || f.sync_all().is_err() {
+            drop(f);
+            let _ = std::fs::remove_file(&tmp_path);
+            return;
+        }
+        drop(f);
+        if std::fs::rename(&tmp_path, path).is_err() {
+            let _ = std::fs::remove_file(&tmp_path);
+        }
+    }
+
     pub fn state_atom(&self) -> StateAtom64 {
         *self.engine.atom()
+    }
+
+    pub fn is_disclosure_accepted(&self) -> bool {
+        (self.engine.atom().flags & FLAG_DISCLOSURE_ACCEPTED) != 0
+    }
+
+    pub fn is_disclosure_modal_open(&self) -> bool {
+        self.disclosure_modal_open
+    }
+
+    /// Returns `(accept_rect, decline_rect)` for the blocking VPN Privacy Disclosure modal.
+    pub fn disclosure_button_rects(&self) -> ((i32, i32, i32, i32), (i32, i32, i32, i32)) {
+        (self.hits.disclosure_accept, self.hits.disclosure_decline)
+    }
+
+    /// Records explicit user acceptance of the VPN data-handling disclosure
+    /// (Apple Guideline 5.4; never forged automatically on startup) and persists consent.
+    pub fn accept_disclosure(&mut self) -> bool {
+        if !self.is_disclosure_accepted() {
+            self.apply_op(OP_ACCEPT_DISCLOSURE, 1, 1);
+        }
+        self.disclosure_modal_open = false;
+        self.persist_desktop_settings();
+        self.dirty = true;
+        self.is_disclosure_accepted()
     }
 
     pub fn is_connected(&self) -> bool {
@@ -382,11 +501,24 @@ impl NativeCockpitApp {
     }
 
     pub fn set_test_account(&mut self, blindpass: &str, masked: &str, days: u64, ops_vpn: bool) {
+        let _ = self.accept_disclosure();
         self.blindpass = Some(blindpass.to_owned());
+        self.account_number = None;
         self.account_masked = masked.to_owned();
         self.account_active = true;
         self.days_remaining = days;
         self.ops_vpn = ops_vpn;
+        self.disable_tunnels_for_test = true;
+        self.dirty = true;
+    }
+
+    pub fn set_test_account_number(&mut self, account_number: &str, masked: &str) {
+        self.blindpass = None;
+        self.account_number = Some(account_number.to_owned());
+        self.account_masked = masked.to_owned();
+        self.account_active = false;
+        self.days_remaining = 0;
+        self.ops_vpn = false;
         self.disable_tunnels_for_test = true;
         self.dirty = true;
     }
@@ -467,6 +599,34 @@ impl NativeCockpitApp {
         self.hits.sign_out
     }
 
+    pub fn support_button_rect(&self) -> (i32, i32, i32, i32) {
+        self.hits.support_btn
+    }
+
+    pub fn updates_button_rect(&self) -> (i32, i32, i32, i32) {
+        self.hits.updates_btn
+    }
+
+    pub fn refer_button_rect(&self) -> (i32, i32, i32, i32) {
+        self.hits.refer_btn
+    }
+
+    pub fn quit_button_rect(&self) -> (i32, i32, i32, i32) {
+        self.hits.quit_btn
+    }
+
+    pub fn last_opened_url(&self) -> Option<&str> {
+        self.last_opened_url.as_deref()
+    }
+
+    pub fn opened_urls(&self) -> &[String] {
+        &self.opened_urls
+    }
+
+    pub fn set_disable_tunnels_for_test(&mut self, disable: bool) {
+        self.disable_tunnels_for_test = disable;
+    }
+
     /// Enables the real background `mpsc` async connect path in tests with a synthetic worker
     /// delay (avoiding real OS TUN/proxy side effects while exercising `connecting_in_flight`).
     pub fn set_test_async_connect_delay_ms(&mut self, delay_ms: Option<u64>) {
@@ -476,14 +636,120 @@ impl NativeCockpitApp {
     pub fn set_settings_path_for_test(&mut self, path: &Path) {
         self.settings_path = Some(path.to_path_buf());
         self.kill_switch_mode = read_desktop_kill_switch_setting(path);
+        if Self::read_persisted_disclosure_setting(path) {
+            let _ = self.accept_disclosure();
+        }
+        self.load_persisted_account_session();
         self.dirty = true;
+    }
+
+    fn account_session_path(&self) -> Option<PathBuf> {
+        self.settings_path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(|dir| dir.join("account_session.json"))
+    }
+
+    pub(super) fn persist_account_session(&self) {
+        let Some(path) = self.account_session_path() else {
+            return;
+        };
+        if self.blindpass.is_none() && self.account_number.is_none() {
+            self.clear_persisted_account_session();
+            return;
+        }
+        let Some(parent) = path.parent() else {
+            return;
+        };
+        if std::fs::create_dir_all(parent).is_err() {
+            return;
+        }
+        static SESSION_SEQ: AtomicU64 = AtomicU64::new(0);
+        let seq = SESSION_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = parent.join(format!(".account_session.{}.{}.tmp", std::process::id(), seq));
+        let bp_json = match self.blindpass.as_deref() {
+            Some(p) => format!("\"{}\"", json_escape(p)),
+            None => "null".to_owned(),
+        };
+        let acct_json = match self.account_number.as_deref() {
+            Some(a) => format!("\"{}\"", json_escape(a)),
+            None => "null".to_owned(),
+        };
+        let body = format!(
+            "{{\"account_number\":{acct_json},\"blindpass\":{bp_json},\"account_masked\":\"{}\",\"days_remaining\":{},\"ops_vpn\":{},\"active\":{}}}\n",
+            json_escape(&self.account_masked),
+            self.days_remaining,
+            self.ops_vpn,
+            self.account_active,
+        );
+        let mut opts = OpenOptions::new();
+        opts.create(true).write(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let Ok(mut f) = opts.open(&tmp_path) else {
+            return;
+        };
+        if f.write_all(body.as_bytes()).is_err() || f.sync_all().is_err() {
+            drop(f);
+            let _ = std::fs::remove_file(&tmp_path);
+            return;
+        }
+        drop(f);
+        if std::fs::rename(&tmp_path, &path).is_err() {
+            let _ = std::fs::remove_file(&tmp_path);
+        }
+    }
+
+    pub(super) fn load_persisted_account_session(&mut self) {
+        let Some(path) = self.account_session_path() else {
+            return;
+        };
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            return;
+        };
+        let trimmed = raw.trim();
+        if !trimmed.starts_with('{') || !trimmed.ends_with('}') {
+            return;
+        }
+        let bp = extract_json_str(trimmed, "blindpass").filter(|s| !s.trim().is_empty());
+        let acct = extract_json_str(trimmed, "account_number").filter(|s| !s.trim().is_empty());
+        if bp.is_none() && acct.is_none() {
+            return;
+        }
+        let masked = extract_json_str(trimmed, "account_masked")
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| {
+                if let Some(ref a) = acct {
+                    let digits: String = a.chars().filter(|c| c.is_ascii_digit()).collect();
+                    let last4 = digits.get(digits.len().saturating_sub(4)..).unwrap_or("0000");
+                    format!("****-****-****-{last4}")
+                } else {
+                    "BlindPass Linked".to_owned()
+                }
+            });
+        let days = extract_json_u64(trimmed, "days_remaining").unwrap_or(0);
+        let ops = extract_json_bool(trimmed, "ops_vpn").unwrap_or(false);
+        let active = extract_json_bool(trimmed, "active").unwrap_or(bp.is_some());
+        self.blindpass = bp;
+        self.account_number = acct;
+        self.account_masked = masked;
+        self.days_remaining = days;
+        self.ops_vpn = ops;
+        self.account_active = active;
+    }
+
+    pub(super) fn clear_persisted_account_session(&self) {
+        if let Some(path) = self.account_session_path() {
+            let _ = std::fs::remove_file(path);
+        }
     }
 
     pub fn set_kill_switch_mode(&mut self, mode: KillSwitchMode) {
         self.kill_switch_mode = mode;
-        if let Some(ref p) = self.settings_path {
-            let _ = write_desktop_kill_switch_setting(p, mode);
-        }
+        self.persist_desktop_settings();
         self.status_notice = if self.is_connected() || self.proxy_active {
             format!("{} (saved; reconnect to apply)", self.kill_switch_label())
         } else {

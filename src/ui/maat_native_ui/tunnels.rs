@@ -1,12 +1,17 @@
-use std::net::TcpListener;
+use std::io::ErrorKind;
+use std::net::{SocketAddr, TcpListener, ToSocketAddrs, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::udp_batch::csprng_fill;
 use crate::client_support::{
-    extract_json_bool, extract_json_str, l3_fault_banner_for_mode,
+    extract_json_bool, extract_json_str, l3_fault_banner_for_mode, DEFAULT_OPS_LOCAL_ADDR,
+    OPS_LOCAL_HOSTNAME,
 };
-use crate::live_relay::{parse_relay_url, serve_socks5_wss_listener};
+use crate::live_relay::{
+    parse_relay_url, serve_socks5_wss_listener, serve_tcp_wss_forward_listener,
+};
 use crate::state_atom::{OP_CONNECT, OP_DISCONNECT, TUN_CONNECTING};
 use crate::vpn_l3_client::{L3TunProcessHandle, SystemProxyGuard};
 use crate::vpn_l3_proto::KillSwitchMode;
@@ -47,16 +52,16 @@ fn teardown_tunnel_bundle(mut b: TunnelBundle) {
     }
 }
 
-/// Brings up SOCKS5 loopback and OS L3 TUN (or system proxy fallback).
+/// Brings up SOCKS5 loopback, OS L3 TUN (or system proxy fallback) and BlindOps forwarders.
 /// Blocking: runs on a worker thread in live mode.
 fn launch_tunnels(p: TunnelParams) -> TunnelBundle {
     let mut out = TunnelBundle::failed(p.socks_addr.clone());
     let Some(pass) = p.pass else {
         return out;
     };
-    if parse_relay_url(&p.relay_url).is_err() {
+    let Ok(relay_ep) = parse_relay_url(&p.relay_url) else {
         return out;
-    }
+    };
     let listener = TcpListener::bind(&p.socks_addr).or_else(|_| TcpListener::bind("127.0.0.1:0"));
     let Ok(socks_l) = listener else {
         return out;
@@ -87,6 +92,49 @@ fn launch_tunnels(p: TunnelParams) -> TunnelBundle {
         out.sys_proxy = SystemProxyGuard::enable(&out.socks_addr);
     }
 
+    // Start BlindOps loopback forwarder on 127.0.0.1:18100 + [::1]:18100
+    // ONLY when the signed-in account has ops_vpn capability (least privilege).
+    if p.ops_vpn {
+        let ops_v4 =
+            TcpListener::bind(DEFAULT_OPS_LOCAL_ADDR).or_else(|_| TcpListener::bind("127.0.0.1:0"));
+        if let Ok(l4) = ops_v4 {
+            if let Ok(b4) = l4.local_addr() {
+                let port = b4.port();
+                let stop_ops = Arc::new(AtomicBool::new(false));
+                let s4 = Arc::clone(&stop_ops);
+                let ep4 = relay_ep.clone();
+                let p4 = pass.clone();
+                let h4 = std::thread::spawn(move || {
+                    let _ = serve_tcp_wss_forward_listener(
+                        l4,
+                        ep4,
+                        p4,
+                        "ops.blind.internal".to_owned(),
+                        8100,
+                        s4,
+                    );
+                });
+                let mut handles = vec![h4];
+                if let Ok(l6) = TcpListener::bind(format!("[::1]:{port}")) {
+                    let s6 = Arc::clone(&stop_ops);
+                    let h6 = std::thread::spawn(move || {
+                        let _ = serve_tcp_wss_forward_listener(
+                            l6,
+                            relay_ep,
+                            pass,
+                            "ops.blind.internal".to_owned(),
+                            8100,
+                            s6,
+                        );
+                    });
+                    handles.push(h6);
+                }
+                out.ops_url = Some(format!("http://{OPS_LOCAL_HOSTNAME}:{port}/"));
+                out.ops_stop = Some(stop_ops);
+                out.ops_threads = handles;
+            }
+        }
+    }
     out.ok = true;
     out
 }
@@ -179,7 +227,288 @@ pub fn parse_zones_json(body: &str, fallback_wss: &str) -> Vec<NativeZone> {
     out
 }
 
+pub const BVPP_PING_MAGIC: [u8; 4] = *b"BVPP";
+pub const BVPR_PONG_MAGIC: [u8; 4] = *b"BVPR";
+pub const BVPP_PING_LEN: usize = 12;
+pub const LOCAL_PROBE_TIMEOUT_MS: u64 = 350;
+
+fn generate_probe_seed() -> u64 {
+    let mut raw = [0u8; 8];
+    if csprng_fill(&mut raw).is_ok() {
+        return u64::from_le_bytes(raw);
+    }
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x517c_c1b7_2722_0a95);
+    nanos ^ (Instant::now().elapsed().as_nanos() as u64).wrapping_add(0x9e37_79b9_7f4a_7c15)
+}
+
+fn splitmix64_step(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
+}
+
+fn resolve_udp_endpoints(ep: &str) -> Vec<SocketAddr> {
+    if let Ok(addr) = ep.parse::<SocketAddr>() {
+        return vec![addr];
+    }
+    let Ok(iter) = ep.to_socket_addrs() else {
+        return Vec::new();
+    };
+    let mut v6_out = Vec::new();
+    let mut v4_out = Vec::new();
+    for addr in iter {
+        if addr.port() == 0 {
+            continue;
+        }
+        if addr.is_ipv6() {
+            if !v6_out.contains(&addr) && v6_out.len() < 2 {
+                v6_out.push(addr);
+            }
+        } else if !v4_out.contains(&addr) && v4_out.len() < 2 {
+            v4_out.push(addr);
+        }
+    }
+    let mut out = Vec::with_capacity(v6_out.len() + v4_out.len());
+    out.extend(v6_out);
+    out.extend(v4_out);
+    out
+}
+
+fn rtt_ms_from_elapsed(sent_at: Instant, recv_at: Instant) -> u32 {
+    let us = recv_at.saturating_duration_since(sent_at).as_micros();
+    let ms = ((us + 500) / 1000).max(1);
+    u32::try_from(ms).unwrap_or(u32::MAX)
+}
+
+fn record_bvpr_reply(
+    zones: &mut [NativeZone],
+    targets: &mut [ProbeTarget],
+    remaining: &mut usize,
+    buf: &[u8],
+    recv_at: Instant,
+) {
+    if buf.len() != BVPP_PING_LEN || buf[0..4] != BVPR_PONG_MAGIC {
+        return;
+    }
+    let mut matched_zone: Option<(usize, Instant)> = None;
+    for t in targets.iter_mut() {
+        if !t.done && buf[4..12] == t.nonce {
+            matched_zone = Some((t.zone_idx, t.sent_at));
+            break;
+        }
+    }
+    if let Some((zone_idx, sent_at)) = matched_zone {
+        zones[zone_idx].ewma_ms = Some(rtt_ms_from_elapsed(sent_at, recv_at));
+        for t in targets.iter_mut() {
+            if !t.done && t.zone_idx == zone_idx {
+                t.done = true;
+                *remaining = remaining.saturating_sub(1);
+            }
+        }
+    }
+}
+
+struct ProbeTarget {
+    zone_idx: usize,
+    addr: SocketAddr,
+    nonce: [u8; 8],
+    sent_at: Instant,
+    done: bool,
+}
+
+/// Measures true client-side RTT in parallel across all healthy zones with a `udp_endpoint`
+/// using the 12-byte stateless `BVPP`/`BVPR` UDP echo protocol, bounded by `timeout`.
+/// Resolves FQDNs across both IPv6 (NAT64/DNS64) and IPv4 address families.
+/// Zones that do not reply retain their server-reported `ewma_ms`.
+pub(super) fn probe_zones_local_rtts(zones: &mut [NativeZone], timeout: Duration) {
+    let seed = generate_probe_seed();
+    let now = Instant::now();
+    let mut targets = Vec::new();
+    let mut need_v4 = false;
+    let mut need_v6 = false;
+    let mut target_seq = 0u64;
+
+    for (zone_idx, z) in zones.iter().enumerate() {
+        if !z.healthy {
+            continue;
+        }
+        let Some(ep) = z.udp_endpoint.as_deref() else {
+            continue;
+        };
+        let addrs = resolve_udp_endpoints(ep);
+        if addrs.is_empty() {
+            continue;
+        }
+        for addr in addrs {
+            need_v4 |= addr.is_ipv4();
+            need_v6 |= addr.is_ipv6();
+            target_seq = target_seq.wrapping_add(1);
+            let nonce = splitmix64_step(seed ^ target_seq).to_le_bytes();
+            targets.push(ProbeTarget {
+                zone_idx,
+                addr,
+                nonce,
+                sent_at: now,
+                done: false,
+            });
+        }
+    }
+    if targets.is_empty() {
+        return;
+    }
+
+    let v4_sock = if need_v4 {
+        UdpSocket::bind("0.0.0.0:0").ok()
+    } else {
+        None
+    };
+    let v6_sock = if need_v6 {
+        UdpSocket::bind("[::]:0").ok()
+    } else {
+        None
+    };
+
+    let mut remaining = 0usize;
+    let mut pkt = [0u8; BVPP_PING_LEN];
+    pkt[0..4].copy_from_slice(&BVPP_PING_MAGIC);
+    for t in &mut targets {
+        let sock = if t.addr.is_ipv4() {
+            v4_sock.as_ref()
+        } else {
+            v6_sock.as_ref()
+        };
+        let Some(s) = sock else {
+            t.done = true;
+            continue;
+        };
+        pkt[4..12].copy_from_slice(&t.nonce);
+        t.sent_at = Instant::now();
+        if s.send_to(&pkt, t.addr).is_ok() {
+            remaining += 1;
+        } else {
+            t.done = true;
+        }
+    }
+    if remaining == 0 {
+        return;
+    }
+
+    let deadline = Instant::now() + timeout;
+    let mut buf = [0u8; 64];
+    match (v4_sock, v6_sock) {
+        (Some(sock), None) | (None, Some(sock)) => {
+            while remaining > 0 {
+                let now = Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                if sock
+                    .set_read_timeout(Some(deadline.saturating_duration_since(now)))
+                    .is_err()
+                {
+                    break;
+                }
+                match sock.recv_from(&mut buf) {
+                    Ok((n, _)) => record_bvpr_reply(
+                        zones,
+                        &mut targets,
+                        &mut remaining,
+                        &buf[..n],
+                        Instant::now(),
+                    ),
+                    Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                    Err(e)
+                        if e.kind() == ErrorKind::WouldBlock
+                            || e.kind() == ErrorKind::TimedOut =>
+                    {
+                        break;
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+        (Some(s4), Some(s6)) => {
+            if s4.set_nonblocking(true).is_err() || s6.set_nonblocking(true).is_err() {
+                return;
+            }
+            while remaining > 0 {
+                let now = Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                let mut got_any = false;
+                for sock in [&s4, &s6] {
+                    loop {
+                        match sock.recv_from(&mut buf) {
+                            Ok((n, _)) => {
+                                got_any = true;
+                                record_bvpr_reply(
+                                    zones,
+                                    &mut targets,
+                                    &mut remaining,
+                                    &buf[..n],
+                                    Instant::now(),
+                                );
+                            }
+                            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                            Err(_) => break,
+                        }
+                    }
+                }
+                if remaining > 0 && !got_any {
+                    let rem = deadline.saturating_duration_since(Instant::now());
+                    if rem.is_zero() {
+                        break;
+                    }
+                    std::thread::sleep(rem.min(Duration::from_millis(2)));
+                }
+            }
+        }
+        (None, None) => {}
+    }
+}
+
 impl NativeCockpitApp {
+    /// Installs refreshed zones and auto-selects the lowest-RTT healthy PoP when
+    /// disconnected and the user has not manually chosen a zone (`route_id == 0`).
+    pub(super) fn apply_zones_update(&mut self, zones: Vec<NativeZone>) {
+        if zones.is_empty() {
+            return;
+        }
+        let prev_id = self.zones.get(self.zone_idx).map(|x| x.id.clone());
+        let manual_picked = self.engine.atom().route_id != 0;
+        let tunnel_busy =
+            self.is_connected() || self.proxy_active || self.connecting_in_flight();
+        self.zones = zones;
+        if !manual_picked && !tunnel_busy {
+            if let Some((best_idx, _)) = self
+                .zones
+                .iter()
+                .enumerate()
+                .filter(|(_, z)| z.healthy)
+                .min_by_key(|(_, z)| z.ewma_ms.unwrap_or(u32::MAX))
+            {
+                self.zone_idx = best_idx;
+                self.dirty = true;
+                return;
+            }
+        }
+        if let Some(pid) = prev_id {
+            self.zone_idx = self
+                .zones
+                .iter()
+                .position(|x| x.id == pid)
+                .unwrap_or(0);
+        } else if self.zone_idx >= self.zones.len() {
+            self.zone_idx = 0;
+        }
+        self.dirty = true;
+    }
+
     pub fn poll_l3_tun(&mut self) {
         let exited = if let Some(ref mut h) = self.l3_tun {
             !h.poll_alive()
@@ -265,6 +594,7 @@ impl NativeCockpitApp {
             udp_endpoint: self.current_zone_udp_endpoint(),
             socks_addr: self.socks_addr.clone(),
             kill_switch_mode: self.kill_switch_mode,
+            ops_vpn: self.ops_vpn,
         }
     }
 
@@ -336,28 +666,7 @@ impl NativeCockpitApp {
         self.apply_op(OP_DISCONNECT, 0, 0);
     }
 
-    pub fn toggle_connect(&mut self) {
-        if self.connecting_in_flight() {
-            // Ignore duplicate clicks while the background handshake is running.
-            return;
-        }
-        if self.is_connected()
-            || self.proxy_active
-            || self.engine.atom().tun_state == TUN_CONNECTING
-        {
-            self.stop_tunnels_nonblocking();
-            self.mark_disconnected();
-            self.status_notice = "Disconnected.".to_owned();
-            self.status_is_err = false;
-            self.dirty = true;
-            return;
-        }
-        if !self.account_active || self.blindpass.is_none() {
-            self.status_notice = "Sign in or activate your account below first.".to_owned();
-            self.status_is_err = true;
-            self.dirty = true;
-            return;
-        }
+    pub(super) fn begin_connect_nonblocking(&mut self, notice: String) {
         self.tunnel_fault_banner = None;
         self.apply_op(OP_CONNECT, 2, (self.zone_idx as u16).saturating_add(1));
         if self.sync_tunnel_mode() {
@@ -366,7 +675,7 @@ impl NativeCockpitApp {
             return;
         }
         // Live runtime: run the blocking L3 handshake / privileged route setup off the UI
-        // thread so the event loop keeps painting "Connecting..." (no macOS beachball).
+        // thread so the event loop keeps painting smoothly (zero UI lag or beachball).
         let params = self.tunnel_params();
         let prev = self.teardown_thread.take();
         let test_delay = if self.disable_tunnels_for_test {
@@ -392,10 +701,45 @@ impl NativeCockpitApp {
             let _ = tx.send(bundle);
         });
         self.connect_rx = Some(rx);
+        self.proxy_active = false;
+        self.tun_verified = false;
         self.tunnel_state = "connecting";
-        self.status_notice = "Connecting...".to_owned();
+        self.status_notice = notice;
         self.status_is_err = false;
         self.dirty = true;
+    }
+
+    pub fn toggle_connect(&mut self) {
+        if self.connecting_in_flight() {
+            // Ignore duplicate clicks while the background handshake is running.
+            return;
+        }
+        if self.is_connected()
+            || self.proxy_active
+            || self.engine.atom().tun_state == TUN_CONNECTING
+        {
+            self.stop_tunnels_nonblocking();
+            self.mark_disconnected();
+            self.status_notice = "Disconnected.".to_owned();
+            self.status_is_err = false;
+            self.dirty = true;
+            return;
+        }
+        if !self.is_disclosure_accepted() {
+            self.disclosure_modal_open = true;
+            self.location_picker_open = false;
+            self.status_notice = "Review and accept VPN Privacy Disclosure to connect.".to_owned();
+            self.status_is_err = false;
+            self.dirty = true;
+            return;
+        }
+        if !self.account_active || self.blindpass.is_none() {
+            self.status_notice = "Sign in or activate your account below first.".to_owned();
+            self.status_is_err = true;
+            self.dirty = true;
+            return;
+        }
+        self.begin_connect_nonblocking("Connecting...".to_owned());
     }
 
     /// Polls the background Connect worker; installs tunnel handles once it reports back.

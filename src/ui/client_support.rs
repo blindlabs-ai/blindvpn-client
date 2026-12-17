@@ -13,6 +13,8 @@ use crate::vpn_l3_proto::KillSwitchMode;
 pub const DEFAULT_API_BASE: &str = "https://blindvpn.io";
 pub const DEFAULT_DESKTOP_API_BASE: &str = "https://blindvpn.io";
 pub const DEFAULT_RELAY_WSS_URL: &str = "wss://blindvpn.io/vpn/api/relay";
+pub const DEFAULT_OPS_LOCAL_ADDR: &str = "127.0.0.1:18100";
+pub const OPS_LOCAL_HOSTNAME: &str = "blindops.localhost";
 static CAP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 

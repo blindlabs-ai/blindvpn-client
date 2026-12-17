@@ -13,7 +13,7 @@ use crate::self_update::{
 use crate::state_atom::OP_SET_ROUTE;
 use crate::vpn_l3_proto::KillSwitchMode;
 
-use super::tunnels::parse_zones_json;
+use super::tunnels::{parse_zones_json, probe_zones_local_rtts, LOCAL_PROBE_TIMEOUT_MS};
 use super::types::{BgReply, NativeCockpitApp, NativeEvent, WindowAction};
 
 pub fn spawn_and_reap(mut cmd: Command) -> bool {
@@ -30,11 +30,52 @@ pub fn spawn_and_reap(mut cmd: Command) -> bool {
     }
 }
 
+fn is_allowed_external_url(url: &str) -> bool {
+    !url.contains("bp1_")
+        && (url.starts_with("https://")
+            || url.starts_with("http://blindops.localhost")
+            || url.starts_with("http://127.0.0.1"))
+}
+
+fn normalize_16_digit_account(raw: &str) -> Option<String> {
+    let mut digits = String::with_capacity(16);
+    for ch in raw.trim().chars() {
+        if ch.is_ascii_digit() {
+            digits.push(ch);
+        } else if ch == '-' || ch == ' ' {
+            continue;
+        } else {
+            return None;
+        }
+    }
+    if digits.len() == 16 {
+        Some(format!(
+            "{}-{}-{}-{}",
+            &digits[0..4],
+            &digits[4..8],
+            &digits[8..12],
+            &digits[12..16]
+        ))
+    } else {
+        None
+    }
+}
+
+pub(super) fn is_valid_sso_handoff_url(url: &str) -> bool {
+    !url.contains("bp1_")
+        && !url.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+        && (url.starts_with("https://blindlabs.ai/chat/")
+            || url.starts_with("https://blindlabs.ai/social/")
+            || url == "https://blindvpn.io/earn"
+            || url.starts_with("https://blindvpn.io/earn?")
+            || url == "https://blindvpn.lol/earn"
+            || url.starts_with("https://blindvpn.lol/earn?")
+            || url == "https://blindlabs.ai/vpn/earn"
+            || url.starts_with("https://blindlabs.ai/vpn/earn?"))
+}
+
 pub fn open_os_url(url: &str) {
-    if !(url.starts_with("https://")
-        || url.starts_with("http://blindops.localhost")
-        || url.starts_with("http://127.0.0.1"))
-    {
+    if !is_allowed_external_url(url) {
         return;
     }
     #[cfg(target_os = "windows")]
@@ -60,18 +101,109 @@ pub fn open_os_url(url: &str) {
 }
 
 impl NativeCockpitApp {
+    fn launch_external_url(&mut self, url: &str) {
+        if !is_allowed_external_url(url) {
+            return;
+        }
+        self.last_opened_url = Some(url.to_owned());
+        self.opened_urls.push(url.to_owned());
+        if !self.disable_tunnels_for_test {
+            open_os_url(url);
+        }
+    }
+
+    fn open_sso_target(
+        &mut self,
+        target: &'static str,
+        fallback_url: &'static str,
+        label: &'static str,
+    ) {
+        let payload_opt = if let Some(pass) = self.blindpass.as_deref() {
+            Some(format!(
+                "{{\"pass\":\"{}\",\"target\":\"{}\"}}",
+                json_escape(pass),
+                json_escape(target)
+            ))
+        } else if target == "earn_partner" {
+            self.account_number.as_deref().map(|acct| {
+                format!(
+                    "{{\"account_number\":\"{}\",\"target\":\"{}\"}}",
+                    json_escape(acct),
+                    json_escape(target)
+                )
+            })
+        } else {
+            None
+        };
+        if let Some(payload) = payload_opt {
+            self.status_notice = format!("Opening {label}...");
+            self.status_is_err = false;
+            self.dirty = true;
+            let tx = self.bg_tx.clone();
+            let api = self.api_base.clone();
+            let _ = std::thread::spawn(move || {
+                let (st, body) = proxy_gateway_post(&api, "/vpn/api/sso/handoff", &payload);
+                if st == "200 OK" && extract_json_bool(&body, "ok") == Some(true) {
+                    if let Some(sso_url) = extract_json_str(&body, "url") {
+                        if is_valid_sso_handoff_url(&sso_url) {
+                            let _ = tx.send(BgReply::ExternalUrlReady {
+                                url: sso_url,
+                                notice: format!("Opened {label} (BlindLabs SSO)."),
+                                is_err: false,
+                            });
+                            return;
+                        }
+                    }
+                }
+                let _ = tx.send(BgReply::ExternalUrlReady {
+                    url: fallback_url.to_owned(),
+                    notice: format!("Opened public {label} (SSO fallback)."),
+                    is_err: false,
+                });
+            });
+        } else {
+            self.launch_external_url(fallback_url);
+            self.status_notice = format!("Opened public {label}.");
+            self.status_is_err = false;
+            self.dirty = true;
+        }
+    }
+
     pub(super) fn spawn_fetch_zones(&self) {
         let tx = self.bg_tx.clone();
         let api = self.api_base.clone();
         let fallback_wss = self.relay_wss_default.clone();
         let _ = std::thread::spawn(move || {
             if let Some(("200 OK", body)) = proxy_gateway_get(&api, "/vpn/api/zones") {
-                let parsed = parse_zones_json(&body, &fallback_wss);
+                let mut parsed = parse_zones_json(&body, &fallback_wss);
                 if !parsed.is_empty() {
+                    probe_zones_local_rtts(
+                        &mut parsed,
+                        Duration::from_millis(LOCAL_PROBE_TIMEOUT_MS),
+                    );
                     let _ = tx.send(BgReply::Zones(parsed));
                 }
             }
         });
+    }
+
+    pub(super) fn should_poll_update_check(
+        boot_network: bool,
+        update_available: bool,
+        elapsed: Duration,
+    ) -> bool {
+        boot_network && !update_available && elapsed >= Duration::from_secs(120)
+    }
+
+    fn maybe_poll_update_check(&mut self) {
+        if Self::should_poll_update_check(
+            self.boot_network,
+            self.update_available,
+            self.last_update_check.elapsed(),
+        ) {
+            self.last_update_check = Instant::now();
+            self.spawn_check_update();
+        }
     }
 
     pub(super) fn spawn_check_update(&self) {
@@ -115,9 +247,7 @@ impl NativeCockpitApp {
             };
             match apply_verified_update_to_path(&dl, &exe, art, None, true) {
                 Ok(res) if res.updated => {
-                    let mut relaunch = Command::new(&exe);
-                    crate::detach_windows_gui_process(&mut relaunch);
-                    let _ = relaunch
+                    let _ = Command::new(&exe)
                         .arg("desktop")
                         .stdin(Stdio::null())
                         .stdout(Stdio::null())
@@ -148,18 +278,28 @@ impl NativeCockpitApp {
     }
 
     pub fn submit_sign_in(&mut self) {
-        let raw = self.input_text.trim().to_owned();
+        let raw_trimmed = self.input_text.trim();
+        let raw = if raw_trimmed.starts_with("bp1_") {
+            raw_trimmed
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect::<String>()
+        } else {
+            raw_trimmed.to_owned()
+        };
         if raw.is_empty() || self.busy_signin {
             return;
         }
         if raw.starts_with("bp1_") && raw.len() >= 16 {
             self.blindpass = Some(raw);
+            self.account_number = None;
             self.account_masked = "BlindPass Linked".to_owned();
             self.account_active = true;
             self.days_remaining = 30;
             self.input_text.clear();
             self.status_notice = "BlindPass linked! Click the orb to connect.".to_owned();
             self.status_is_err = false;
+            self.persist_account_session();
             self.dirty = true;
             return;
         }
@@ -191,15 +331,17 @@ impl NativeCockpitApp {
                 }
                 return;
             }
-            let (path, payload) = if raw.to_ascii_uppercase().starts_with("BVPN-") {
+            let (path, payload, acct_num) = if raw.to_ascii_uppercase().starts_with("BVPN-") {
                 (
                     "/vpn/api/account/redeem-share",
                     format!("{{\"share_code\":\"{}\"}}", json_escape(&raw)),
+                    None,
                 )
             } else {
                 (
                     "/vpn/api/account/lookup",
                     format!("{{\"account_number\":\"{}\"}}", json_escape(&raw)),
+                    normalize_16_digit_account(&raw),
                 )
             };
             let (st, body) = proxy_gateway_post(&api, path, &payload);
@@ -224,6 +366,7 @@ impl NativeCockpitApp {
                 };
                 let _ = tx.send(BgReply::SignedIn {
                     blindpass: bp,
+                    account_number: acct_num,
                     account_masked: masked,
                     days_remaining: days,
                     ops_vpn: ops,
@@ -257,9 +400,12 @@ impl NativeCockpitApp {
             let (st, body) = proxy_gateway_post(&api, "/vpn/api/account/create", "{}");
             if st == "200 OK" && extract_json_bool(&body, "ok") == Some(true) {
                 let acct = extract_json_str(&body, "account_number").unwrap_or_default();
+                let acct_opt = normalize_16_digit_account(&acct)
+                    .or_else(|| (!acct.trim().is_empty()).then(|| acct.trim().to_owned()));
                 let masked = mask_from_response(&body).unwrap_or_else(|| acct.clone());
                 let _ = tx.send(BgReply::SignedIn {
                     blindpass: None,
+                    account_number: acct_opt,
                     account_masked: masked,
                     days_remaining: 0,
                     ops_vpn: false,
@@ -306,6 +452,7 @@ impl NativeCockpitApp {
                 };
                 let _ = tx.send(BgReply::SignedIn {
                     blindpass: bp,
+                    account_number: None,
                     account_masked: masked,
                     days_remaining: days,
                     ops_vpn: ops,
@@ -319,28 +466,18 @@ impl NativeCockpitApp {
 
     pub fn tick(&mut self) -> bool {
         self.maybe_poll_email_link();
+        self.maybe_poll_update_check();
         while let Ok(msg) = self.bg_rx.try_recv() {
             match msg {
                 BgReply::Zones(z) => {
-                    if !z.is_empty() {
-                        let prev_id = self.zones.get(self.zone_idx).map(|x| x.id.clone());
-                        self.zones = z;
-                        if let Some(pid) = prev_id {
-                            self.zone_idx = self
-                                .zones
-                                .iter()
-                                .position(|x| x.id == pid)
-                                .unwrap_or(0);
-                        } else if self.zone_idx >= self.zones.len() {
-                            self.zone_idx = 0;
-                        }
-                    }
+                    self.apply_zones_update(z);
                 }
                 BgReply::UpdateAvailable(avail) => {
                     self.update_available = avail;
                 }
                 BgReply::SignedIn {
                     blindpass,
+                    account_number,
                     account_masked,
                     days_remaining,
                     ops_vpn,
@@ -351,6 +488,7 @@ impl NativeCockpitApp {
                     self.busy_signin = false;
                     self.pending_poll_token = None;
                     self.blindpass = blindpass;
+                    self.account_number = account_number;
                     self.account_masked = account_masked;
                     self.days_remaining = days_remaining;
                     self.ops_vpn = ops_vpn;
@@ -358,6 +496,7 @@ impl NativeCockpitApp {
                     self.input_text.clear();
                     self.status_notice = notice;
                     self.status_is_err = is_err;
+                    self.persist_account_session();
                 }
                 BgReply::EmailLinkSent { poll_token, notice } => {
                     self.busy_signin = false;
@@ -385,6 +524,15 @@ impl NativeCockpitApp {
                     if restarting {
                         self.should_quit = true;
                     }
+                }
+                BgReply::ExternalUrlReady {
+                    url,
+                    notice,
+                    is_err,
+                } => {
+                    self.launch_external_url(&url);
+                    self.status_notice = notice;
+                    self.status_is_err = is_err;
                 }
             }
             self.dirty = true;
@@ -481,7 +629,12 @@ impl NativeCockpitApp {
                 }
             }
             NativeEvent::Enter => {
-                if self.location_picker_open {
+                if self.disclosure_modal_open {
+                    let _ = self.accept_disclosure();
+                    self.disclosure_modal_open = false;
+                    self.dirty = true;
+                    self.toggle_connect();
+                } else if self.location_picker_open {
                     self.location_picker_open = false;
                     self.dirty = true;
                 } else if self.account_masked.is_empty() && !self.input_text.trim().is_empty() {
@@ -491,7 +644,13 @@ impl NativeCockpitApp {
                 }
             }
             NativeEvent::Escape => {
-                if self.location_picker_open {
+                if self.disclosure_modal_open {
+                    self.disclosure_modal_open = false;
+                    self.status_notice =
+                        "VPN Privacy Disclosure declined. Tunnel remains disconnected.".to_owned();
+                    self.status_is_err = false;
+                    self.dirty = true;
+                } else if self.location_picker_open {
                     self.location_picker_open = false;
                     self.dirty = true;
                 }
@@ -513,6 +672,21 @@ impl NativeCockpitApp {
                 return;
             }
         }
+        if self.disclosure_modal_open {
+            if rect_contains(self.hits.disclosure_accept, x, y) {
+                let _ = self.accept_disclosure();
+                self.disclosure_modal_open = false;
+                self.dirty = true;
+                self.toggle_connect();
+            } else if rect_contains(self.hits.disclosure_decline, x, y) {
+                self.disclosure_modal_open = false;
+                self.status_notice =
+                    "VPN Privacy Disclosure declined. Tunnel remains disconnected.".to_owned();
+                self.status_is_err = false;
+                self.dirty = true;
+            }
+            return;
+        }
         if self.location_picker_open {
             if rect_contains(self.hits.zone_close, x, y) || rect_contains(self.hits.zone, x, y) {
                 self.location_picker_open = false;
@@ -526,11 +700,11 @@ impl NativeCockpitApp {
                     self.location_picker_open = false;
                     self.apply_op(OP_SET_ROUTE, 0, (self.zone_idx as u16).saturating_add(1));
                     let chosen = self.current_zone_label().to_owned();
-                    if changed && (self.is_connected() || self.proxy_active) {
+                    if changed
+                        && (self.is_connected() || self.proxy_active || self.connecting_in_flight())
+                    {
                         self.stop_tunnels_nonblocking();
-                        self.start_tunnels();
-                        self.status_notice = format!("Switching to {chosen}...");
-                        self.status_is_err = false;
+                        self.begin_connect_nonblocking(format!("Switching to {chosen}..."));
                     } else if changed {
                         self.status_notice = format!("Location set to {chosen}.");
                         self.status_is_err = false;
@@ -549,6 +723,18 @@ impl NativeCockpitApp {
             self.stop_tunnels();
             self.mark_disconnected();
             self.should_quit = true;
+            return;
+        }
+        if rect_contains(self.hits.support_btn, x, y) {
+            self.open_sso_target("chat_support", "https://blindlabs.ai/chat/", "Support");
+            return;
+        }
+        if rect_contains(self.hits.updates_btn, x, y) {
+            self.open_sso_target("social_vpn", "https://blindlabs.ai/social/", "Updates");
+            return;
+        }
+        if rect_contains(self.hits.refer_btn, x, y) {
+            self.open_sso_target("earn_partner", "https://blindvpn.io/earn", "Earn 30%");
             return;
         }
         if self.update_available && rect_contains(self.hits.update_btn, x, y) {
@@ -595,22 +781,16 @@ impl NativeCockpitApp {
             && (self.is_connected() || self.proxy_active)
             && rect_contains(self.hits.ops_btn, x, y)
         {
-            if !self.disable_tunnels_for_test {
-                open_os_url(&self.ops_url);
-            }
+            let ops_url = self.ops_url.clone();
+            self.launch_external_url(&ops_url);
         } else if rect_contains(self.hits.buy_btn, x, y) {
-            if !self.disable_tunnels_for_test {
-                let pricing_url = if self.api_base.contains("blindlabs.ai") {
-                    "https://blindvpn.io/#pricingSection".to_owned()
-                } else {
-                    format!("{}/#pricingSection", self.api_base.trim_end_matches('/'))
-                };
-                open_os_url(&pricing_url);
-            }
+            let checkout_url = format!("{}/#checkout", self.api_base);
+            self.launch_external_url(&checkout_url);
         } else if rect_contains(self.hits.sign_out, x, y) {
             self.stop_tunnels_nonblocking();
             self.mark_disconnected();
             self.blindpass = None;
+            self.account_number = None;
             self.account_masked.clear();
             self.account_active = false;
             self.days_remaining = 0;
@@ -619,6 +799,7 @@ impl NativeCockpitApp {
             self.input_focused = true;
             self.status_notice = "Signed out.".to_owned();
             self.status_is_err = false;
+            self.clear_persisted_account_session();
         }
     }
 }

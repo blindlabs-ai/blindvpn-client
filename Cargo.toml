@@ -1,11 +1,11 @@
 [package]
 name = "blindvpn"
-version = "0.1.0"
+version = "0.1.3"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "Zero-dependency cross-platform post-quantum L3 VPN client (Linux, Windows, macOS)"
 repository = "https://github.com/blindlabs-ai/blindvpn-client"
-homepage = "https://blindlabs.ai/vpn/"
+homepage = "https://blindvpn.io/"
 
 [lib]
 name = "blindvpn"

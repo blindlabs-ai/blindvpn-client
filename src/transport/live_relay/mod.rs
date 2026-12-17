@@ -7,6 +7,7 @@
 mod consts;
 mod egress;
 mod forward;
+pub mod pq_tls13;
 mod socks5;
 mod ws_frame;
 
@@ -26,8 +27,7 @@ pub use forward::{
 };
 pub use socks5::{serve_socks5_wss_daemon, serve_socks5_wss_listener};
 pub use ws_frame::{
-    base64_encode, compute_ws_accept, read_ws_frame_from_stream, rfc6455_ws_accept_digest,
-    write_ws_binary_frame,
+    base64_encode, compute_ws_accept, read_ws_frame_from_stream, sha1, write_ws_binary_frame,
     write_ws_frame, WsFrame,
 };
 
@@ -41,14 +41,8 @@ mod tests {
 
     #[test]
     fn rfc3174_sha1_and_rfc6455_accept_key_match_exact_vectors() {
-        assert_eq!(
-            hex_encode(&rfc6455_ws_accept_digest(b"")),
-            "da39a3ee5e6b4b0d3255bfef95601890afd80709"
-        );
-        assert_eq!(
-            hex_encode(&rfc6455_ws_accept_digest(b"abc")),
-            "a9993e364706816aba3e25717850c26c9cd0d89d"
-        );
+        assert_eq!(hex_encode(&sha1(b"")), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+        assert_eq!(hex_encode(&sha1(b"abc")), "a9993e364706816aba3e25717850c26c9cd0d89d");
         assert_eq!(
             compute_ws_accept("dGhlIHNhbXBsZSBub25jZQ=="),
             "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="

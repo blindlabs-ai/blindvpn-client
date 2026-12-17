@@ -5,10 +5,23 @@ use crate::state_atom::TUN_CONNECTING;
 use crate::vpn_l3_proto::KillSwitchMode;
 
 use super::consts::{
-    C_AMBER, C_AMBER_LT, C_CARD_BOT, C_CARD_TOP, C_CYAN, C_EMERALD, C_EMERALD_LT, C_HAIRLINE,
-    C_HAIRLINE_HOT, C_MUTED, C_RED, C_TEXT, C_TEXT_2, INPUT_PLACEHOLDER, TITLEBAR_H,
+    C_AMBER_LT, C_CARD_BOT, C_CARD_TOP, C_EMERALD_LT, C_HAIRLINE, C_HAIRLINE_HOT, C_TEXT_2,
+    INPUT_PLACEHOLDER, TITLEBAR_H,
 };
 use super::types::{LayoutRect, NativeCockpitApp};
+
+// Unified BlindLabs 4-Color Signal Grammar & Obsidian Canvas tokens
+pub(super) const C_BG: u32 = 0x000B_1018;
+pub(super) const C_CARD: u32 = 0x0011_1824;
+pub(super) const C_ELEV: u32 = 0x0016_1F2E;
+pub(super) const C_MUTED: u32 = 0x008B_97A8;
+pub(super) const C_TEXT: u32 = super::consts::C_TEXT;
+pub(super) const C_EMERALD: u32 = super::consts::C_EMERALD;
+pub(super) const C_AMBER: u32 = super::consts::C_AMBER;
+pub(super) const C_RED: u32 = super::consts::C_RED;
+pub(super) const C_CYAN: u32 = 0x0038_BDF8;
+
+const _: u32 = super::consts::C_CYAN;
 
 /// Vertical text origin that optically centers one line of `size` px text in an `h` px box.
 #[inline]
@@ -68,7 +81,7 @@ fn draw_secondary_button(
     hover: bool,
     label: &str,
 ) {
-    let bg = if hover { 0x001C_2736 } else { 0x0015_1E2B };
+    let bg = if hover { C_ELEV } else { C_CARD };
     fb.fill_round_rect(
         r,
         10.0,
@@ -83,6 +96,48 @@ fn draw_secondary_button(
         WEIGHT_MEDIUM,
         label,
         C_TEXT,
+    );
+}
+
+#[derive(Clone, Copy)]
+enum FooterPillTone {
+    Neutral,
+    Accent,
+    Danger,
+}
+
+fn draw_footer_pill(
+    fb: &mut NativeFrameBuffer,
+    r: (i32, i32, i32, i32),
+    hover: bool,
+    label: &str,
+    tone: FooterPillTone,
+) {
+    let (bg, border, fg) = match tone {
+        FooterPillTone::Neutral => (
+            if hover { C_ELEV } else { C_CARD },
+            if hover { 0x0034_455C } else { 0x0022_2E3F },
+            if hover { C_TEXT } else { C_TEXT_2 },
+        ),
+        FooterPillTone::Accent => (
+            if hover { C_ELEV } else { C_CARD },
+            if hover { 0x0016_5E4A } else { 0x0022_2E3F },
+            if hover { C_EMERALD_LT } else { 0x006E_E7B7 },
+        ),
+        FooterPillTone::Danger => (
+            if hover { 0x0033_1219 } else { C_CARD },
+            if hover { C_RED } else { 0x0022_2E3F },
+            if hover { 0x00FE_CACA } else { C_TEXT_2 },
+        ),
+    };
+    fb.fill_round_rect(r, 8.0, bg, bg, Some(border));
+    fb.draw_text_center(
+        r.0 + r.2 / 2,
+        vcenter(r.1, r.3, 11.5),
+        11.5,
+        WEIGHT_MEDIUM,
+        label,
+        fg,
     );
 }
 
@@ -143,7 +198,7 @@ impl NativeCockpitApp {
         } else if faulted {
             (0x0033_1015, 0x007F_1D1D, C_RED, 0x00FE_CACA)
         } else {
-            (0x0012_1A26, 0x0024_3042, 0x0064_748B, C_TEXT_2)
+            (0x0012_1A26, 0x0024_3042, super::consts::C_MUTED, C_TEXT_2)
         };
         let tw = NativeFrameBuffer::measure_text(badge_txt, 10.5, 0.7);
         let pw = tw + 30;
@@ -181,7 +236,7 @@ impl NativeCockpitApp {
         let faulted = self.tunnel_state == "faulted" && !connected && !proxy_only;
         let raw_exposed = self.raw_egress_exposed();
         let signed_out = self.account_masked.is_empty();
-        let show_ops = false;
+        let show_ops = !signed_out && self.ops_vpn && (connected || proxy_only);
         let foot_y = h - 44;
 
         self.layout_rects.clear();
@@ -255,8 +310,8 @@ impl NativeCockpitApp {
                 group: "root",
                 rect: ub,
             });
-            fb.fill_round_rect(ub, 12.0, 0x000B_2328, 0x000B_2328, Some(0x0016_5A66));
-            fb.fill_circle((ub.0 + 18) as f32, (ub.1 + 21) as f32, 3.5, C_CYAN, 255);
+            fb.fill_round_rect(ub, 12.0, 0x0026_1B08, 0x0026_1B08, Some(0x0092_400E));
+            fb.fill_circle((ub.0 + 18) as f32, (ub.1 + 21) as f32, 3.5, C_AMBER, 255);
             fb.draw_text(
                 ub.0 + 30,
                 vcenter(ub.1, ub.3, 13.0),
@@ -264,24 +319,24 @@ impl NativeCockpitApp {
                 WEIGHT_MEDIUM,
                 ub.2 - 150,
                 "Verified update ready",
-                0x00CC_FBF1,
+                0x00FD_E68A,
             );
             let btn = (ub.0 + ub.2 - 112, ub.1 + 7, 104, 28);
             let bh = rect_contains(btn, self.mouse_x, self.mouse_y);
             fb.fill_round_rect(
                 btn,
                 8.0,
-                if bh { 0x0016_C3D8 } else { 0x0012_A7BB },
-                0x000E_8A9C,
+                if bh { C_AMBER_LT } else { C_AMBER },
+                if bh { C_AMBER } else { 0x00D9_7706 },
                 None,
             );
             fb.draw_text_center(
                 btn.0 + btn.2 / 2,
                 vcenter(btn.1, btn.3, 12.5),
                 12.5,
-                WEIGHT_MEDIUM,
+                WEIGHT_BOLD,
                 "Update Now",
-                0x0004_1A20,
+                C_BG,
             );
             self.hits.update_btn = btn;
             y += 50;
@@ -324,7 +379,7 @@ impl NativeCockpitApp {
         } else if proxy_only {
             C_AMBER_LT
         } else if connecting {
-            0x0067_E8F9
+            C_CYAN
         } else if faulted {
             if raw_exposed {
                 0x00F8_7171
@@ -357,7 +412,7 @@ impl NativeCockpitApp {
                 C_AMBER_LT,
             )
         } else if connecting {
-            ("Connecting...", "Establishing encrypted tunnel", 0x00A5_F3FC)
+            ("Connecting...", "Establishing encrypted tunnel", C_CYAN)
         } else if faulted {
             (
                 "Connection Dropped",
@@ -720,16 +775,16 @@ impl NativeCockpitApp {
                 fb.fill_round_rect(
                     ob,
                     10.0,
-                    if oh { 0x0010_3A48 } else { 0x000C_2C38 },
-                    0x000B_2530,
-                    Some(0x0016_6A7A),
+                    if oh { 0x0012_2B40 } else { 0x000D_2030 },
+                    0x000D_2030,
+                    Some(if oh { C_CYAN } else { 0x001E_4B6B }),
                 );
                 fb.draw_text_center(
                     ob.0 + ob.2 / 2,
                     vcenter(ob.1, ob.3, 13.5),
                     13.5,
                     WEIGHT_MEDIUM,
-                    "Open Console",
+                    "Open BlindOps Console",
                     0x00BA_E6FD,
                 );
                 py += btn_h + 8;
@@ -792,50 +847,168 @@ impl NativeCockpitApp {
             }
         }
 
-        // Footer: blindlabs.ai brand + platform + explicit Quit button (strictly disjoint from account_card)
+        // Footer: Maat Native meta + Support, Updates, Earn 30%, Quit (strictly disjoint from account_card)
         let footer_bar = (inner_x, foot_y, inner_w, 32);
         self.layout_rects.push(LayoutRect {
             name: "footer_bar",
             group: "root",
             rect: footer_bar,
         });
-        let meta = format!("A blindlabs.ai product  |  {}/{}", std::env::consts::OS, std::env::consts::ARCH);
-        fb.draw_text(
-            inner_x + 2,
-            vcenter(foot_y, 32, 11.5),
-            11.5,
-            WEIGHT_REGULAR,
-            inner_w - 90,
-            &meta,
-            C_MUTED,
-        );
-        let qbtn = (inner_x + inner_w - 68, foot_y + 2, 68, 28);
-        self.hits.quit_btn = qbtn;
-        let qh = !self.location_picker_open && rect_contains(qbtn, self.mouse_x, self.mouse_y);
-        fb.fill_round_rect(
-            qbtn,
-            8.0,
-            if qh { 0x0033_1219 } else { 0x0010_1722 },
-            if qh { 0x0033_1219 } else { 0x0010_1722 },
-            Some(if qh { 0x00B9_2C2C } else { 0x0022_2E3F }),
-        );
-        fb.draw_text_center(
-            qbtn.0 + qbtn.2 / 2,
-            vcenter(qbtn.1, qbtn.3, 12.5),
-            12.5,
-            WEIGHT_MEDIUM,
-            "Quit",
-            if qh { 0x00FE_CACA } else { C_TEXT_2 },
-        );
+        let footer_specs = [
+            ("quit_btn", "Quit", 50, FooterPillTone::Danger),
+            ("refer_btn", "Earn 30%", 56, FooterPillTone::Accent),
+            ("updates_btn", "Updates", 54, FooterPillTone::Neutral),
+            ("support_btn", "Support", 54, FooterPillTone::Neutral),
+        ];
+        let mut cursor_x = inner_x + inner_w;
+        let mut f_rects = [(0, 0, 0, 0); 4];
+        for (idx, (name, label, min_w, tone)) in footer_specs.iter().enumerate() {
+            let bw = (NativeFrameBuffer::measure_text(label, 11.5, 0.0) + 14).max(*min_w);
+            let bx = cursor_x - bw;
+            let br = (bx, foot_y + 2, bw, 28);
+            f_rects[idx] = br;
+            cursor_x = bx - 6;
+            self.layout_rects.push(LayoutRect {
+                name,
+                group: "footer_controls",
+                rect: br,
+            });
+            let hov = !self.location_picker_open && rect_contains(br, self.mouse_x, self.mouse_y);
+            draw_footer_pill(fb, br, hov, label, *tone);
+        }
+        self.hits.quit_btn = f_rects[0];
+        self.hits.refer_btn = f_rects[1];
+        self.hits.updates_btn = f_rects[2];
+        self.hits.support_btn = f_rects[3];
+
+        let meta_max_w = (cursor_x - inner_x - 2).max(0);
+        if meta_max_w >= 24 {
+            let full_meta = format!(
+                "Maat Native  |  {}/{}",
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            );
+            let short_meta = format!("Maat | {}/{}", std::env::consts::OS, std::env::consts::ARCH);
+            let meta = if NativeFrameBuffer::measure_text(&full_meta, 11.0, 0.0) <= meta_max_w {
+                full_meta
+            } else if NativeFrameBuffer::measure_text(&short_meta, 11.0, 0.0) <= meta_max_w {
+                short_meta
+            } else {
+                "Maat".to_owned()
+            };
+            fb.draw_text(
+                inner_x + 2,
+                vcenter(foot_y, 32, 11.0),
+                11.0,
+                WEIGHT_REGULAR,
+                meta_max_w,
+                &meta,
+                C_MUTED,
+            );
+        }
 
         // Tasteful Live Server Location Picker Modal Sheet
         self.hits.zone_sheet = (0, 0, 0, 0);
         self.hits.zone_close = (0, 0, 0, 0);
         self.hits.zone_rows.clear();
-        if self.location_picker_open {
+        if self.location_picker_open && !self.disclosure_modal_open {
             self.render_location_picker_sheet(fb, w, h, inner_x, inner_w);
         }
+
+        // Blocking VPN Privacy Disclosure Modal (Apple Guideline 5.4)
+        self.hits.disclosure_sheet = (0, 0, 0, 0);
+        self.hits.disclosure_accept = (0, 0, 0, 0);
+        self.hits.disclosure_decline = (0, 0, 0, 0);
+        if self.disclosure_modal_open {
+            self.render_disclosure_modal(fb, w, h, inner_x, inner_w);
+        }
         self.dirty = false;
+    }
+
+    fn render_disclosure_modal(
+        &mut self,
+        fb: &mut NativeFrameBuffer,
+        w: i32,
+        h: i32,
+        inner_x: i32,
+        inner_w: i32,
+    ) {
+        fb.fill_rect((0, TITLEBAR_H, w, (h - TITLEBAR_H).max(0)), 0x0004_070C, 200);
+
+        let modal_w = inner_w.min(412).max(280);
+        let modal_x = (w - modal_w) / 2;
+        let text_max = (modal_w - 32).max(200);
+        let body_1 = wrap_text(
+            "BlindVPN routes device network traffic through an end-to-end encrypted BlindVPN tunnel to protect your connection.",
+            12.5,
+            text_max,
+            4,
+        );
+        let body_2 = wrap_text(
+            "Strict zero logs: no browsing history, no DNS queries, no destination IPs, and zero third-party ad or analytics SDKs.",
+            12.0,
+            text_max,
+            4,
+        );
+        let line_h = 18;
+        let text_lines = (body_1.len() + body_2.len()) as i32;
+        let modal_h = (52 + text_lines * line_h + 14 + 44 + 20).min((h - TITLEBAR_H - 24).max(196));
+        let modal_y = (TITLEBAR_H + ((h - TITLEBAR_H - modal_h) / 2)).max(TITLEBAR_H + 12);
+        let sheet = (modal_x, modal_y, modal_w, modal_h);
+        self.hits.disclosure_sheet = sheet;
+        self.layout_rects.push(LayoutRect {
+            name: "disclosure_sheet",
+            group: "disclosure_modal",
+            rect: sheet,
+        });
+        fb.fill_round_rect(sheet, 14.0, 0x0010_1824, 0x000A_1019, Some(0x0026_4A48));
+
+        fb.draw_text(
+            sheet.0 + 16,
+            sheet.1 + 16,
+            15.5,
+            WEIGHT_BOLD,
+            text_max,
+            "VPN Privacy Disclosure",
+            C_TEXT,
+        );
+
+        let mut ty = sheet.1 + 46;
+        for line in &body_1 {
+            fb.draw_text(sheet.0 + 16, ty, 12.5, WEIGHT_REGULAR, text_max, line, C_TEXT_2);
+            ty += line_h;
+        }
+        ty += 6;
+        for line in &body_2 {
+            fb.draw_text(sheet.0 + 16, ty, 12.0, WEIGHT_REGULAR, text_max, line, C_MUTED);
+            ty += line_h;
+        }
+
+        let btn_y = sheet.1 + sheet.3 - 54;
+        let btn_h = 38;
+        let gap = 10;
+        let decline_w = ((modal_w - 32 - gap) * 38 / 100).max(96);
+        let accept_w = (modal_w - 32 - gap - decline_w).max(140);
+        let decline_r = (sheet.0 + 16, btn_y, decline_w, btn_h);
+        let accept_r = (decline_r.0 + decline_r.2 + gap, btn_y, accept_w, btn_h);
+        self.hits.disclosure_decline = decline_r;
+        self.hits.disclosure_accept = accept_r;
+        self.layout_rects.push(LayoutRect {
+            name: "disclosure_decline",
+            group: "disclosure_btns",
+            rect: decline_r,
+        });
+        self.layout_rects.push(LayoutRect {
+            name: "disclosure_accept",
+            group: "disclosure_btns",
+            rect: accept_r,
+        });
+
+        let dec_hover = rect_contains(decline_r, self.mouse_x, self.mouse_y);
+        let acc_hover = rect_contains(accept_r, self.mouse_x, self.mouse_y);
+        draw_secondary_button(fb, decline_r, dec_hover, "Decline");
+        draw_primary_button(fb, accept_r, acc_hover, "Accept & Continue");
+        let _ = inner_x;
     }
 
     fn render_location_picker_sheet(
@@ -846,6 +1019,7 @@ impl NativeCockpitApp {
         inner_x: i32,
         inner_w: i32,
     ) {
+        // Subtle scrim below the LOCATION card so focus locks onto the dropdown bar
         let anchor_bottom = self.hits.zone.1 + self.hits.zone.3;
         fb.fill_rect((0, anchor_bottom, w, (h - anchor_bottom).max(0)), 0x0004_070C, 155);
 

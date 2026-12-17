@@ -86,7 +86,7 @@ jobs:
         shell: bash
         run: |
           cargo build --release --offline --target ${{ matrix.target }} --bin blindvpn
-          if [ "${{ runner.os }}" = "Windows" ]; then
+          if [ "${{ runner.os }}" = "Windows" ] || [ "${{ runner.os }}" = "Linux" ]; then
             cargo build --release --offline --target ${{ matrix.target }} --bin blindvpn-installer
           fi
       - name: Stage artifact and run selftest
@@ -100,6 +100,15 @@ jobs:
           else
             cp "target/${{ matrix.target }}/release/blindvpn" "dist/${{ matrix.artifact }}"
             chmod 0755 "dist/${{ matrix.artifact }}"
+            if [ "${{ runner.os }}" = "Linux" ]; then
+              if [ "${{ matrix.target }}" = "x86_64-unknown-linux-musl" ]; then
+                cp "target/${{ matrix.target }}/release/blindvpn-installer" "dist/BlindVPN-Installer-linux-x86_64"
+                chmod 0755 "dist/BlindVPN-Installer-linux-x86_64"
+              elif [ "${{ matrix.target }}" = "aarch64-unknown-linux-musl" ]; then
+                cp "target/${{ matrix.target }}/release/blindvpn-installer" "dist/BlindVPN-Installer-linux-aarch64"
+                chmod 0755 "dist/BlindVPN-Installer-linux-aarch64"
+              fi
+            fi
           fi
           if [ "${{ matrix.run_selftest }}" = "true" ]; then
             "./dist/${{ matrix.artifact }}" selftest
@@ -160,7 +169,15 @@ jobs:
           cp desktop/windows/install_blindvpn_windows.ps1 release_assets/
           cp desktop/windows/uninstall_blindvpn_windows.ps1 release_assets/
           cp desktop/assets/blindvpn.svg release_assets/ 2>/dev/null || true
-          (cd release_assets && sha256sum BlindVPN-Setup-* blindvpn-* install_* uninstall_* > SHA256SUMS)
+          cp desktop/assets/blindvpn.png release_assets/ 2>/dev/null || true
+          cp desktop/assets/blindvpn.ico release_assets/ 2>/dev/null || true
+          cp desktop/assets/blindvpn.icns release_assets/ 2>/dev/null || true
+          python3 tools/build_macos_dmg.py \
+            --arm64 release_assets/blindvpn-macos-arm64 \
+            --x86-64 release_assets/blindvpn-macos-x86_64 \
+            --icns desktop/assets/blindvpn.icns \
+            --out release_assets/BlindVPN-macOS.dmg
+          (cd release_assets && sha256sum BlindVPN-* blindvpn-* install_* uninstall_* > SHA256SUMS)
           cat release_assets/SHA256SUMS
       - name: Upload assets to GitHub Release
         env:

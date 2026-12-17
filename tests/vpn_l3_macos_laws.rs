@@ -541,9 +541,10 @@ fn macos_route_plan_pins_endpoint_before_ifconfig_and_split_default_routes() {
         )
     );
 
-    let no_gw_plan = build_macos_route_plan(&cfg, None).expect("no-gw plan");
-    assert_eq!(no_gw_plan.len(), 6);
-    assert_ne!(plan, no_gw_plan);
+    // Fail closed when default gateway is unknown (prevents link#N routing loop).
+    let no_gw_res = build_macos_route_plan(&cfg, None);
+    assert!(no_gw_res.is_err(), "missing gateway must fail closed");
+    assert_ne!(Ok(plan.clone()), no_gw_res);
 
     let teardown = build_macos_teardown_route_commands(
         "utun4",

@@ -1,5 +1,5 @@
 pub const DEFAULT_LIVE_RELAY_WSS_URL: &str = "wss://blindvpn.io/vpn/api/relay";
-pub const OPS_INTERNAL_HOSTS: &[&str] = &[];
+pub const OPS_INTERNAL_HOSTS: &[&str] = &["ops.blind.internal", "ops.blind.localhost"];
 pub const DEFAULT_OPS_TARGET_ADDR: &str = "127.0.0.1:8100";
 pub const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 pub const WS_MAX_FRAME_PAYLOAD: usize = 65_536;

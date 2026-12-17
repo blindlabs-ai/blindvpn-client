@@ -32,8 +32,9 @@ pub(super) const BENCH_ITERS: u64 = 10_000;
 /// `t.co`, `mozilla.org`, `twitter.com`) are never blocked while tracker subdomains (e.g.
 /// `ads.twitter.com`, `telemetry.mozilla.org`) remain sinkholed.
 pub const ALLOWLIST_DOMAIN_HASHES: &[u64] = &[
-    // 24 domains
+    // 25 domains
     0x0ee6daee0427b3e9_u64, // t.co
+    0x179857b5192bbfee_u64, // blindvpn.io
     0x1846dfb9acc99155_u64, // blindvpn.lol
     0x388e1c9900023120_u64, // connectivitycheck.gstatic.com
     0x3c586a57f84e5e9a_u64, // icloud.com

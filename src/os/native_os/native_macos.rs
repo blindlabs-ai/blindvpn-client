@@ -48,16 +48,17 @@ extern "C" {
 #[link(name = "AppKit", kind = "framework")]
 extern "C" {}
 
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    fn CFDataCreate(allocator: Id, bytes: *const u8, length: isize) -> Id;
+    fn CFRelease(cf: Id);
+}
+
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
     fn CGColorSpaceCreateDeviceRGB() -> Id;
     fn CGColorSpaceRelease(cs: Id);
-    fn CGDataProviderCreateWithData(
-        info: *mut c_void,
-        data: *const c_void,
-        size: usize,
-        release: *const c_void,
-    ) -> Id;
+    fn CGDataProviderCreateWithCFData(data: Id) -> Id;
     fn CGDataProviderRelease(dp: Id);
     fn CGImageCreate(
         w: usize,
@@ -126,16 +127,32 @@ unsafe fn window_backing_scale(win: Id) -> u32 {
 }
 
 unsafe fn make_cg_image(w: usize, h: usize, rgba_bgra: &[u32], premul_alpha: bool) -> Id {
+    let Some(byte_len) = rgba_bgra.len().checked_mul(4) else {
+        return null_mut();
+    };
+    let Ok(cf_len) = isize::try_from(byte_len) else {
+        return null_mut();
+    };
+    let Some(bpr) = w.checked_mul(4) else {
+        return null_mut();
+    };
+    let cf_data = CFDataCreate(null_mut(), rgba_bgra.as_ptr() as *const u8, cf_len);
+    if cf_data.is_null() {
+        return null_mut();
+    }
+    let dp = CGDataProviderCreateWithCFData(cf_data);
+    CFRelease(cf_data);
+    if dp.is_null() {
+        return null_mut();
+    }
     let cs = CGColorSpaceCreateDeviceRGB();
-    let dp = CGDataProviderCreateWithData(
-        null_mut(),
-        rgba_bgra.as_ptr() as *const c_void,
-        rgba_bgra.len() * 4,
-        null_mut(),
-    );
+    if cs.is_null() {
+        CGDataProviderRelease(dp);
+        return null_mut();
+    }
     // kCGBitmapByteOrder32Little (2 << 12) | (kCGImageAlphaFirst=4 or kCGImageAlphaNoneSkipFirst=6)
     let info = (2u32 << 12) | if premul_alpha { 4 } else { 6 };
-    let img = CGImageCreate(w, h, 8, 32, w * 4, cs, info, dp, null_mut(), false, 0);
+    let img = CGImageCreate(w, h, 8, 32, bpr, cs, info, dp, null_mut(), false, 0);
     CGDataProviderRelease(dp);
     CGColorSpaceRelease(cs);
     img

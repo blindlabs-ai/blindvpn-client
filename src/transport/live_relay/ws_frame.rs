@@ -14,7 +14,7 @@ pub(super) fn map_io(e: io::Error) -> VpnError {
 }
 
 /// Pure-Rust SHA-1 (RFC 3174), used solely for RFC 6455 `Sec-WebSocket-Accept`.
-pub fn rfc6455_ws_accept_digest(data: &[u8]) -> [u8; 20] {
+pub fn sha1(data: &[u8]) -> [u8; 20] {
     let mut h0: u32 = 0x6745_2301;
     let mut h1: u32 = 0xEFCD_AB89;
     let mut h2: u32 = 0x98BA_DCFE;
@@ -118,7 +118,7 @@ pub fn compute_ws_accept(sec_websocket_key: &str) -> String {
     let mut buf = Vec::with_capacity(sec_websocket_key.len() + WS_GUID.len());
     buf.extend_from_slice(sec_websocket_key.trim().as_bytes());
     buf.extend_from_slice(WS_GUID.as_bytes());
-    base64_encode(&rfc6455_ws_accept_digest(&buf))
+    base64_encode(&sha1(&buf))
 }
 
 pub(super) fn next_ws_nonce_16() -> [u8; 16] {
