@@ -26,9 +26,14 @@ pub use types::{
 mod tests {
     use super::*;
     use crate::maat_native_canvas::NativeFrameBuffer;
-    use crate::state_atom::{OP_CONNECT, TUN_CONNECTING, TUN_DISCONNECTED};
+    use crate::state_atom::{OP_CONNECT, TUN_CONNECTING};
+    #[cfg(unix)]
+    use crate::state_atom::TUN_DISCONNECTED;
+    #[cfg(unix)]
     use crate::vpn_l3_client::L3TunProcessHandle;
+    #[cfg(unix)]
     use crate::vpn_l3_proto::KillSwitchMode;
+    #[cfg(unix)]
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
@@ -554,12 +559,15 @@ mod tests {
         assert_footer_buttons_clean(&app);
 
         // 3. Faulted + Update Banner (worst-case top banners)
-        app.attach_l3_tun_for_test(spawn_exited_tun_handle_for_test());
-        tick_until_faulted(&mut app);
-        app.render(&mut fb);
-        app.validate_layout_invariants()
-            .expect("faulted + update banner layout valid");
-        assert_footer_buttons_clean(&app);
+        #[cfg(unix)]
+        {
+            app.attach_l3_tun_for_test(spawn_exited_tun_handle_for_test());
+            tick_until_faulted(&mut app);
+            app.render(&mut fb);
+            app.validate_layout_invariants()
+                .expect("faulted + update banner layout valid");
+            assert_footer_buttons_clean(&app);
+        }
 
         // 4. Narrow viewport 360x760 (verifies 320px inner footer buttons never overlap/clip)
         app.handle_event(NativeEvent::Resize { w: 360, h: 760 });
